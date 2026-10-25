@@ -85,4 +85,14 @@ public record RemoteConfigurationOptions
     /// the rest of the process, exactly as before.
     /// </remarks>
     public bool HotLoad { get; set; } = true;
+
+    /// <summary>
+    /// How often the client reports which keys it has read, so the server's <c>LastUsed</c> is right
+    /// for values served from memory. Default is 1 minute. <see cref="TimeSpan.Zero"/> switches it off.
+    /// </summary>
+    /// <remarks>
+    /// Pending reads are also sent when the host stops, so a short-lived process is reported too. A
+    /// server without the usage endpoint answers 404, after which the client stops recording.
+    /// </remarks>
+    public TimeSpan UsageReportInterval { get; set; } = TimeSpan.FromMinutes(1);
 }

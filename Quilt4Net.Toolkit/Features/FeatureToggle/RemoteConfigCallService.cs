@@ -6,6 +6,7 @@ using System.Net.Http.Json;
 using System.Reflection;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Quilt4Net.Toolkit.Framework;
@@ -38,12 +39,21 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
     private readonly ConcurrentDictionary<string, bool> _hotLoadInProgress = new();
     private int _hotLoadUnsupported;
 
+    private const int MaxUsageItemsPerReport = 500;
+    private static readonly TimeSpan StopFlushTimeout = TimeSpan.FromSeconds(2);
+    private readonly ConcurrentDictionary<string, ConfigurationUsageItem> _usage = new();
+    private long _usageFlushDueTicks;
+    private int _usageFlushing;
+    private int _usageUnsupported;
+
     public RemoteConfigCallService(IServiceProvider serviceProvider, EnvironmentName environmentName, IOptions<RemoteConfigurationOptions> options, ILogger<RemoteConfigCallService> logger)
     {
         _serviceProvider = serviceProvider;
         _environmentName = environmentName;
         _options = options.Value;
         _logger = logger;
+
+        serviceProvider.GetService<IHostApplicationLifetime>()?.ApplicationStopping.Register(FlushUsageOnStop);
 
         _meter = new Meter(Quilt4NetMetrics.ConfigurationMeterName);
         _resolutions = _meter.CreateCounter<long>(Quilt4NetMetrics.ConfigurationResolutions, "{resolution}",
@@ -79,6 +89,7 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
             var changeType = ((T)Convert.ChangeType($"{defaultValue}", typeof(T)));
             if (!$"{changeType}".Equals($"{defaultValue}")) throw new NotSupportedException($"Value of type {typeof(T).Name} is not supported.");
 
+            RecordUsage(key, effectiveApplication, $"{defaultValue}", cacheKey);
             await HotLoadAsync(effectiveApplication);
 
             _localCache.TryGetValue(cacheKey, out var cached);
@@ -403,12 +414,135 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
     /// </remarks>
     private string ResolvedAddress(string application)
     {
-        var version = $"{Assembly.GetEntryAssembly()?.GetName().Version}";
-        var address = $"Api/Configuration/resolved?application={Uri.EscapeDataString(application)}&environment={Uri.EscapeDataString(_environmentName.Name ?? string.Empty)}&version={Uri.EscapeDataString(version)}";
+        var address = $"Api/Configuration/resolved?application={Uri.EscapeDataString(application)}&environment={Uri.EscapeDataString(_environmentName.Name ?? string.Empty)}&version={Uri.EscapeDataString(EntryVersion())}";
         var ttl = _options.Ttl;
         return ttl > TimeSpan.Zero
             ? $"{address}&ttl={Uri.EscapeDataString(ttl.Value.ToString("c", System.Globalization.CultureInfo.InvariantCulture))}"
             : address;
+    }
+
+    private static string EntryVersion() => $"{Assembly.GetEntryAssembly()?.GetName().Version}";
+
+    /// <summary>
+    /// Notes that a key was read, keeping only the latest read per key and application, and sends the
+    /// pending reads in the background once the report interval has passed.
+    /// </summary>
+    /// <remarks>
+    /// Every read is recorded, whichever way it was answered. A read the server saw itself is then
+    /// reported twice, which costs nothing: the server keeps the later of the two times.
+    /// </remarks>
+    private void RecordUsage(string key, string application, string defaultValue, string cacheKey)
+    {
+        var interval = _options.UsageReportInterval;
+        if (interval <= TimeSpan.Zero || Volatile.Read(ref _usageUnsupported) == 1) return;
+
+        var now = DateTime.UtcNow;
+        _usage[cacheKey] = new ConfigurationUsageItem { Key = key, Application = application ?? string.Empty, DefaultValue = defaultValue, LastUsedUtc = now };
+        Interlocked.CompareExchange(ref _usageFlushDueTicks, now.Add(interval).Ticks, 0);
+
+        if (now.Ticks < Interlocked.Read(ref _usageFlushDueTicks)) return;
+        if (Interlocked.Exchange(ref _usageFlushing, 1) == 1) return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await FlushUsageAsync(CancellationToken.None);
+            }
+            finally
+            {
+                Volatile.Write(ref _usageFlushing, 0);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Sends the pending reads. A batch the server did not take goes back into the pending set, unless
+    /// a later read of the same key has replaced it meanwhile.
+    /// </summary>
+    private async Task FlushUsageAsync(CancellationToken cancellationToken)
+    {
+        Interlocked.Exchange(ref _usageFlushDueTicks, DateTime.UtcNow.Add(_options.UsageReportInterval).Ticks);
+
+        var pending = DrainUsage();
+        var chunks = pending.Chunk(MaxUsageItemsPerReport).ToArray();
+        for (var i = 0; i < chunks.Length; i++)
+        {
+            if (await PostUsageAsync(chunks[i], cancellationToken)) continue;
+
+            foreach (var item in chunks.Skip(i).SelectMany(x => x))
+            {
+                _usage.AddOrUpdate(BuildCacheKey(item.Key, item.Application), item, (_, existing) => existing.LastUsedUtc >= item.LastUsedUtc ? existing : item);
+            }
+
+            return;
+        }
+    }
+
+    private List<ConfigurationUsageItem> DrainUsage()
+    {
+        var drained = new List<ConfigurationUsageItem>(_usage.Count);
+        foreach (var cacheKey in _usage.Keys)
+        {
+            if (_usage.TryRemove(cacheKey, out var item)) drained.Add(item);
+        }
+
+        return drained;
+    }
+
+    /// <summary>Returns false when the batch should be kept and sent again.</summary>
+    private async Task<bool> PostUsageAsync(ConfigurationUsageItem[] items, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cts.CancelAfter(_options.HttpTimeout);
+            using var client = GetHttpClient();
+            var report = new ConfigurationUsageReport { Environment = _environmentName.Name, Version = EntryVersion(), Items = items };
+            var response = await client.PostAsJsonAsync("Api/Configuration/usage", report, cts.Token);
+
+            if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+            {
+                if (Interlocked.Exchange(ref _usageUnsupported, 1) == 0)
+                    _logger.LogInformation("The configuration server does not take usage reports ({StatusCode}); no longer recording reads.", (int)response.StatusCode);
+                _usage.Clear();
+                return true;
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("Configuration usage report of {Count} key(s) failed with {StatusCode} {ReasonPhrase}. Keeping it for the next report.",
+                    items.Length, (int)response.StatusCode, response.ReasonPhrase);
+                return false;
+            }
+
+            _logger.LogDebug("Configuration usage reported for {Count} key(s).", items.Length);
+            return true;
+        }
+        catch (Exception e)
+        {
+            _logger.LogWarning("Configuration usage report of {Count} key(s) failed: {Message} Keeping it for the next report.", items.Length, e.Message);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Sends what is pending when the host stops, so a process shorter than the report interval is
+    /// reported too. Bounded, because it holds up the shutdown it runs in.
+    /// </summary>
+    private void FlushUsageOnStop()
+    {
+        if (_usage.IsEmpty) return;
+
+        try
+        {
+            using var cts = new CancellationTokenSource(StopFlushTimeout);
+            FlushUsageAsync(cts.Token).GetAwaiter().GetResult();
+        }
+        catch (Exception e)
+        {
+            _logger.LogWarning("Configuration usage report at shutdown failed: {Message}", e.Message);
+        }
     }
 
     private string ResolveApplication(string application)

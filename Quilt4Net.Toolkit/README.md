@@ -98,6 +98,7 @@ back to the entry assembly name — i.e. "this application".
 | `MaxFailureCacheDuration` | `5m` | Ceiling for that back-off, so a sustained outage settles into a low request rate instead of retrying every few seconds per key. |
 | `MetricsEnabled` | `true` | Publish configuration resolutions on the `Quilt4Net.Toolkit.Configuration` meter (see *Metrics* below). |
 | `HotLoad` | `true` | The first read for an application loads every value resolved for it in one call, and later reads reload the set in the background at 80% of its lifetime, so reads are served from memory instead of one call per key. Keys the server does not have yet are still read one by one, which is what creates them. Works in every host, WebAssembly included, since it is driven by reads. A server without the endpoint answers 404 and the client reads key by key. |
+| `UsageReportInterval` | `1m` | How often the client tells the server which keys it read, so a value served from memory is not reported as unused. One entry per key, with the latest read and the caller's default. What is pending is also sent when the host stops. `TimeSpan.Zero` switches it off; a server without the endpoint answers 404 and the client stops recording. |
 
 Configuration path: `Quilt4Net:RemoteConfiguration`
 
