@@ -142,6 +142,15 @@ public class FeatureToggleTests
                 HttpListenerContext ctx;
                 try { ctx = await listener.GetContextAsync(); }
                 catch { return; }
+
+                // A server from before the hot-load answers it 404, so the client reads key by key, which is what this test is about.
+                if (ctx.Request.Url!.AbsolutePath.EndsWith("/resolved", StringComparison.OrdinalIgnoreCase))
+                {
+                    ctx.Response.StatusCode = 404;
+                    ctx.Response.Close();
+                    continue;
+                }
+
                 Interlocked.Increment(ref hits);
 
                 // URL is /Api/Configuration/{base64(complexKey)} — decode the request to capture which Application was sent.

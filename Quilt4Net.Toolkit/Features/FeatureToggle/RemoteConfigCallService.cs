@@ -29,6 +29,15 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
     private readonly ConcurrentDictionary<string, bool> _refreshInProgress = new();
     private readonly FailureBackoff _failureBackoff = new();
 
+    /// <summary>The share of the set's lifetime after which the hot-load is repeated, so entries are replaced before they expire.</summary>
+    private const double HotLoadRefreshFraction = 0.8;
+
+    private static readonly TimeSpan UnknownHotLoadLifetime = TimeSpan.FromMinutes(10);
+    private readonly ConcurrentDictionary<string, Lazy<Task>> _initialHotLoads = new();
+    private readonly ConcurrentDictionary<string, DateTime> _hotLoadDue = new();
+    private readonly ConcurrentDictionary<string, bool> _hotLoadInProgress = new();
+    private int _hotLoadUnsupported;
+
     public RemoteConfigCallService(IServiceProvider serviceProvider, EnvironmentName environmentName, IOptions<RemoteConfigurationOptions> options, ILogger<RemoteConfigCallService> logger)
     {
         _serviceProvider = serviceProvider;
@@ -69,6 +78,8 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
         {
             var changeType = ((T)Convert.ChangeType($"{defaultValue}", typeof(T)));
             if (!$"{changeType}".Equals($"{defaultValue}")) throw new NotSupportedException($"Value of type {typeof(T).Name} is not supported.");
+
+            await HotLoadAsync(effectiveApplication);
 
             _localCache.TryGetValue(cacheKey, out var cached);
             var needRefresh = cached == null || DateTime.UtcNow > cached.ValidTo;
@@ -254,6 +265,150 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
                 _refreshInProgress.TryRemove(cacheKey, out _);
             }
         });
+    }
+
+    /// <summary>
+    /// Makes sure the application's values have been loaded in one call. The first read for an
+    /// application waits for that load, and concurrent first reads share it; later reads only start a
+    /// background reload once it is due, and never wait for it.
+    /// </summary>
+    /// <remarks>
+    /// Driven by reads rather than a hosted service, so it works in every host that reads a toggle,
+    /// including WebAssembly and desktop hosts that never start hosted services. A host that reads
+    /// nothing has nothing to keep fresh.
+    /// </remarks>
+    private async Task HotLoadAsync(string application)
+    {
+        if (!_options.HotLoad || Volatile.Read(ref _hotLoadUnsupported) == 1) return;
+
+        var slot = application ?? string.Empty;
+        var initial = _initialHotLoads.GetOrAdd(slot, s => new Lazy<Task>(() => LoadResolvedAsync(s)));
+        if (!initial.Value.IsCompleted)
+        {
+            await initial.Value;
+            return;
+        }
+
+        if (DateTime.UtcNow < _hotLoadDue.GetValueOrDefault(slot, DateTime.MaxValue)) return;
+        if (!_hotLoadInProgress.TryAdd(slot, true)) return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await LoadResolvedAsync(slot);
+            }
+            finally
+            {
+                _hotLoadInProgress.TryRemove(slot, out _);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Loads every value resolved for the application into the cache. Never throws: a failed load
+    /// leaves the reads to the per-key path and schedules the next attempt.
+    /// </summary>
+    private async Task LoadResolvedAsync(string application)
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            using var cts = new CancellationTokenSource(_options.HttpTimeout);
+            using var client = GetHttpClient();
+            var response = await client.GetAsync(ResolvedAddress(application), cts.Token);
+
+            if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+            {
+                MarkHotLoadUnsupported($"{(int)response.StatusCode}");
+                return;
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var retryAfter = RetryAfterPolicy.Of(response);
+                _logger.LogWarning("Configuration hot-load for application '{Application}' failed with {StatusCode} {ReasonPhrase}. Reading key by key until the next attempt in {RetryIn}.",
+                    application, (int)response.StatusCode, response.ReasonPhrase, ScheduleHotLoadRetry(application, retryAfter));
+                return;
+            }
+
+            GetResolvedConfigurationResponse result;
+            try
+            {
+                result = await response.Content.ReadFromJsonAsync<GetResolvedConfigurationResponse>(cancellationToken: cts.Token);
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                MarkHotLoadUnsupported("an answer that is not a hot-load");
+                return;
+            }
+
+            var items = result?.Items ?? [];
+            foreach (var item in items)
+            {
+                var cacheKey = BuildCacheKey(item.Key, application);
+                var incoming = new FeatureToggleResponse { Value = item.Value, ValidTo = item.ValidTo };
+                _localCache.AddOrUpdate(cacheKey, incoming, (_, existing) => existing.ValidTo > incoming.ValidTo ? existing : incoming);
+                _failureBackoff.Reset(cacheKey);
+            }
+
+            _failureBackoff.Reset(HotLoadBackoffKey(application));
+            var due = NextHotLoad(result?.ValidTo);
+            _hotLoadDue[application] = due;
+
+            _logger.LogInformation("Configuration hot-load loaded {Count} value(s) in {Elapsed}ms for application '{Application}'. Next load due {Due}.",
+                items.Length, sw.ElapsedMilliseconds, application, due);
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.LogWarning("Configuration hot-load for application '{Application}' timed out after {Timeout}ms. Reading key by key until the next attempt in {RetryIn}.",
+                application, _options.HttpTimeout.TotalMilliseconds, ScheduleHotLoadRetry(application, null));
+        }
+        catch (Exception e)
+        {
+            _logger.LogWarning(e, "Configuration hot-load for application '{Application}' failed: {Message} Reading key by key until the next attempt in {RetryIn}.",
+                application, e.Message, ScheduleHotLoadRetry(application, null));
+        }
+    }
+
+    private void MarkHotLoadUnsupported(string answer)
+    {
+        if (Interlocked.Exchange(ref _hotLoadUnsupported, 1) == 0)
+            _logger.LogInformation("The configuration server does not offer a hot-load (it answered with {Answer}); reading key by key.", answer);
+    }
+
+    /// <summary>
+    /// Sets when the hot-load is tried again: after a <c>429</c>'s <c>Retry-After</c> when there is one,
+    /// which wins over the local back-off, otherwise after the next failure back-off interval.
+    /// </summary>
+    private TimeSpan ScheduleHotLoadRetry(string application, TimeSpan? retryAfter)
+    {
+        var wait = retryAfter ?? _failureBackoff.Next(HotLoadBackoffKey(application), _options.FailureCacheDuration, _options.MaxFailureCacheDuration);
+        _hotLoadDue[application] = DateTime.UtcNow.Add(wait);
+        return wait;
+    }
+
+    private static DateTime NextHotLoad(DateTime? validTo)
+    {
+        var lifetime = validTo.HasValue ? validTo.Value - DateTime.UtcNow : TimeSpan.Zero;
+        if (lifetime <= TimeSpan.Zero) lifetime = UnknownHotLoadLifetime;
+        return DateTime.UtcNow.Add(lifetime * HotLoadRefreshFraction);
+    }
+
+    private static string HotLoadBackoffKey(string application) => $"hot-load|{application}";
+
+    /// <remarks>
+    /// The lifetime goes as a constant-format <c>TimeSpan</c> ("c"), so a host under a culture with
+    /// other separators still sends something the server can parse.
+    /// </remarks>
+    private string ResolvedAddress(string application)
+    {
+        var version = $"{Assembly.GetEntryAssembly()?.GetName().Version}";
+        var address = $"Api/Configuration/resolved?application={Uri.EscapeDataString(application)}&environment={Uri.EscapeDataString(_environmentName.Name ?? string.Empty)}&version={Uri.EscapeDataString(version)}";
+        var ttl = _options.Ttl;
+        return ttl > TimeSpan.Zero
+            ? $"{address}&ttl={Uri.EscapeDataString(ttl.Value.ToString("c", System.Globalization.CultureInfo.InvariantCulture))}"
+            : address;
     }
 
     private string ResolveApplication(string application)
