@@ -65,6 +65,9 @@ public static class RemoteConfigurationRegistration
             })
             .AddQuilt4NetCorrelationId();
 
+        services.AddSingleton<ConfigurationDeliveryService>();
+        services.AddSingleton<IConfigurationDeliveryService>(s => s.GetRequiredService<ConfigurationDeliveryService>());
+
         //NOTE: Holds cached content.
         services.AddSingleton<IRemoteConfigCallService>(s =>
         {
@@ -72,8 +75,9 @@ public static class RemoteConfigurationRegistration
             var ro = s.GetService<IOptions<RemoteConfigurationOptions>>();
             var environmentName = new Features.FeatureToggle.EnvironmentName { Name = env.EnvironmentName };
             var logger = s.GetService<ILogger<RemoteConfigCallService>>();
-            return new RemoteConfigCallService(s, environmentName, ro, logger);
+            return new RemoteConfigCallService(s, environmentName, ro, s.GetRequiredService<ConfigurationDeliveryService>(), logger);
         });
+        services.AddSingleton<IConfigurationStore>(s => (IConfigurationStore)s.GetRequiredService<IRemoteConfigCallService>());
         services.AddTransient<IFeatureToggleService, FeatureToggleService>();
         services.AddTransient<IRemoteConfigurationService, RemoteConfigurationService>();
         // Singleton, and TryAdd because AddQuilt4NetContent registers the same service: the probe

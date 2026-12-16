@@ -13,8 +13,14 @@ using Quilt4Net.Toolkit.Framework;
 
 namespace Quilt4Net.Toolkit.Features.FeatureToggle;
 
-internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
+internal class RemoteConfigCallService : IRemoteConfigCallService, IConfigurationStore, IDisposable
 {
+    /// <summary>
+    /// One value in memory. <c>FromServer</c> is false for an entry that only says when to try again after
+    /// a failed read; it then carries the last value the server gave, if any.
+    /// </summary>
+    private sealed record CachedValue(string Application, string Value, DateTime ValidTo, DateTime? ResolvedUtc, bool FromServer);
+
     private readonly Meter _meter;
     private readonly Counter<long> _resolutions;
     private readonly Histogram<double> _resolutionDuration;
@@ -26,15 +32,19 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
     private readonly EnvironmentName _environmentName;
     private readonly RemoteConfigurationOptions _options;
     private readonly ILogger<RemoteConfigCallService> _logger;
-    private readonly ConcurrentDictionary<string, FeatureToggleResponse> _localCache = new();
+    private readonly ConfigurationDeliveryService _delivery;
+    private readonly ConcurrentDictionary<string, CachedValue> _localCache = new();
     private readonly ConcurrentDictionary<string, bool> _refreshInProgress = new();
     private readonly FailureBackoff _failureBackoff = new();
 
     /// <summary>The share of the set's lifetime after which the hot-load is repeated, so entries are replaced before they expire.</summary>
     private const double HotLoadRefreshFraction = 0.8;
 
+    private const string HotLoadUnsupportedProblem = "The Quilt4Net server does not offer every value in one call, so each value is read by itself when its lifetime runs out.";
+
     private static readonly TimeSpan UnknownHotLoadLifetime = TimeSpan.FromMinutes(10);
     private readonly ConcurrentDictionary<string, Lazy<Task>> _initialHotLoads = new();
+    private readonly ConcurrentDictionary<string, bool> _applications = new([new KeyValuePair<string, bool>(string.Empty, true)]);
     private readonly ConcurrentDictionary<string, DateTime> _hotLoadDue = new();
     private readonly ConcurrentDictionary<string, bool> _hotLoadInProgress = new();
     private int _hotLoadUnsupported;
@@ -46,11 +56,12 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
     private int _usageFlushing;
     private int _usageUnsupported;
 
-    public RemoteConfigCallService(IServiceProvider serviceProvider, EnvironmentName environmentName, IOptions<RemoteConfigurationOptions> options, ILogger<RemoteConfigCallService> logger)
+    public RemoteConfigCallService(IServiceProvider serviceProvider, EnvironmentName environmentName, IOptions<RemoteConfigurationOptions> options, ConfigurationDeliveryService delivery, ILogger<RemoteConfigCallService> logger)
     {
         _serviceProvider = serviceProvider;
         _environmentName = environmentName;
         _options = options.Value;
+        _delivery = delivery;
         _logger = logger;
 
         serviceProvider.GetService<IHostApplicationLifetime>()?.ApplicationStopping.Register(FlushUsageOnStop);
@@ -65,6 +76,16 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
     }
 
     public void Dispose() => _meter.Dispose();
+
+    public event EventHandler SubscriptionChanged;
+
+    public ConfigurationSubscription Subscription => new()
+    {
+        Environment = _environmentName.Name,
+        Version = EntryVersion(),
+        Applications = _applications.Keys.ToArray(),
+        Ttl = _options.Ttl
+    };
 
     public async Task<T> MakeCallAsync<T>(string key, T defaultValue, TimeSpan? ttl, string application = null)
     {
@@ -93,7 +114,7 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
             await HotLoadAsync(effectiveApplication);
 
             _localCache.TryGetValue(cacheKey, out var cached);
-            var needRefresh = cached == null || DateTime.UtcNow > cached.ValidTo;
+            var needRefresh = cached == null || (DateTime.UtcNow > cached.ValidTo && !IsKeptCurrent(cached));
 
             // Per-resolution result lines are Debug — they fire on every flag check (typically a
             // 0ms cache hit) and produced ~449k Information traces/week per app in production.
@@ -104,7 +125,7 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
                 // fallback — reported as Fallback rather than Cache, or a pinned value would read as
                 // a genuine cache hit from the second call onwards.
                 var source = cached.Value == null ? ConfigurationSource.Fallback : ConfigurationSource.Cache;
-                return Resolved(key, GetCachedOrDefault(cached, defaultValue), source, source == ConfigurationSource.Fallback, sw);
+                return Resolved(key, ValueOrDefault(cached.Value, defaultValue), source, source == ConfigurationSource.Fallback, sw);
             }
 
             // Stale-while-revalidate: if we have a stale cached value, return it immediately
@@ -114,7 +135,7 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
             {
                 StartBackgroundRefresh(key, cacheKey, defaultValue, ttl, effectiveApplication);
                 var source = cached.Value == null ? ConfigurationSource.Fallback : ConfigurationSource.StaleCache;
-                return Resolved(key, GetCachedOrDefault(cached, defaultValue), source, true, sw);
+                return Resolved(key, ValueOrDefault(cached.Value, defaultValue), source, true, sw);
             }
 
             // No cache (or stale-while-revalidate disabled) — fetch with timeout; the catch below
@@ -126,9 +147,9 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
             _logger.LogError(e, "{Message} Using stale cache or fallback for key {Key}.", e.Message, key);
             if (_localCache.TryGetValue(cacheKey, out var stale))
             {
-                CacheFailure(cacheKey, stale);
+                CacheFailure(cacheKey, effectiveApplication, stale);
                 var source = stale.Value == null ? ConfigurationSource.Fallback : ConfigurationSource.StaleCache;
-                return Resolved(key, GetCachedOrDefault(stale, defaultValue), source, true, sw);
+                return Resolved(key, ValueOrDefault(stale.Value, defaultValue), source, true, sw);
             }
             return Resolved(key, defaultValue, ConfigurationSource.Fallback, true, sw);
         }
@@ -189,32 +210,31 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
             if (!response.IsSuccessStatusCode)
             {
                 await LogNonSuccessAsync(key, response, background: false);
-                CacheFailure(cacheKey, null, RetryAfterPolicy.Of(response));
+                CacheFailure(cacheKey, effectiveApplication, null, RetryAfterPolicy.Of(response));
                 return Resolved(key, defaultValue, ConfigurationSource.Fallback, true, sw);
             }
 
             var result = await response.Content.ReadFromJsonAsync<FeatureToggleResponse>(cancellationToken: cts.Token);
 
-            _failureBackoff.Reset(cacheKey);
-            _localCache.AddOrUpdate(cacheKey, result, (_, _) => result);
+            var stored = Store(cacheKey, effectiveApplication, result);
 
             // The server answering with no value for the key is still the caller's fallback being
             // used, and that is what a caller asking about provenance needs to know. Not stale
             // though — this is a current answer, it just isn't a value.
-            var served = result?.Value == null ? ConfigurationSource.Fallback : ConfigurationSource.Server;
-            return Resolved(key, GetCachedOrDefault(result, defaultValue), served, false, sw);
+            var served = stored.Value == null ? ConfigurationSource.Fallback : ConfigurationSource.Server;
+            return Resolved(key, ValueOrDefault(stored.Value, defaultValue), served, false, sw);
         }
         catch (OperationCanceledException)
         {
             _logger.LogWarning("HTTP request timed out for configuration '{Key}' after {Timeout}ms. Using default value.",
                 key, _options.HttpTimeout.TotalMilliseconds);
-            CacheFailure(cacheKey, null);
+            CacheFailure(cacheKey, effectiveApplication, null);
             return Resolved(key, defaultValue, ConfigurationSource.Fallback, true, sw);
         }
         catch (Exception e)
         {
             _logger.LogError(e, "{Message} Using default for key {Key}.", e.Message, key);
-            CacheFailure(cacheKey, null);
+            CacheFailure(cacheKey, effectiveApplication, null);
             return Resolved(key, defaultValue, ConfigurationSource.Fallback, true, sw);
         }
     }
@@ -249,14 +269,13 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
                 if (!response.IsSuccessStatusCode)
                 {
                     await LogNonSuccessAsync(key, response, background: true);
-                    CacheFailure(cacheKey, _localCache.GetValueOrDefault(cacheKey), RetryAfterPolicy.Of(response));
+                    CacheFailure(cacheKey, effectiveApplication, _localCache.GetValueOrDefault(cacheKey), RetryAfterPolicy.Of(response));
                     return;
                 }
 
                 var result = await response.Content.ReadFromJsonAsync<FeatureToggleResponse>(cancellationToken: cts.Token);
 
-                _failureBackoff.Reset(cacheKey);
-                _localCache.AddOrUpdate(cacheKey, result, (_, _) => result);
+                Store(cacheKey, effectiveApplication, result);
                 _logger.LogInformation("Background refresh for '{Key}' completed. New value: '{Value}', ValidTo: {ValidTo}.",
                     key, result.Value, result.ValidTo);
             }
@@ -264,12 +283,12 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
             {
                 _logger.LogWarning("Background refresh for '{Key}' timed out after {Timeout}ms.",
                     key, _options.HttpTimeout.TotalMilliseconds);
-                CacheFailure(cacheKey, _localCache.GetValueOrDefault(cacheKey));
+                CacheFailure(cacheKey, effectiveApplication, _localCache.GetValueOrDefault(cacheKey));
             }
             catch (Exception e)
             {
                 _logger.LogError(e, "Background refresh for '{Key}' failed: {Message}.", key, e.Message);
-                CacheFailure(cacheKey, _localCache.GetValueOrDefault(cacheKey));
+                CacheFailure(cacheKey, effectiveApplication, _localCache.GetValueOrDefault(cacheKey));
             }
             finally
             {
@@ -293,6 +312,8 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
         if (!_options.HotLoad || Volatile.Read(ref _hotLoadUnsupported) == 1) return;
 
         var slot = application ?? string.Empty;
+        if (_applications.TryAdd(slot, true)) SubscriptionChanged?.Invoke(this, EventArgs.Empty);
+
         var initial = _initialHotLoads.GetOrAdd(slot, s => new Lazy<Task>(() => LoadResolvedAsync(s)));
         if (!initial.Value.IsCompleted)
         {
@@ -318,21 +339,22 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
 
     /// <summary>
     /// Loads every value resolved for the application into the cache. Never throws: a failed load
-    /// leaves the reads to the per-key path and schedules the next attempt.
+    /// leaves the reads to the per-key path, schedules the next attempt and returns what went wrong.
     /// </summary>
-    private async Task LoadResolvedAsync(string application)
+    private async Task<string> LoadResolvedAsync(string application, CancellationToken cancellationToken = default)
     {
         var sw = Stopwatch.StartNew();
         try
         {
-            using var cts = new CancellationTokenSource(_options.HttpTimeout);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cts.CancelAfter(_options.HttpTimeout);
             using var client = GetHttpClient();
             var response = await client.GetAsync(ResolvedAddress(application), cts.Token);
 
             if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
             {
                 MarkHotLoadUnsupported($"{(int)response.StatusCode}");
-                return;
+                return HotLoadUnsupportedProblem;
             }
 
             if (!response.IsSuccessStatusCode)
@@ -340,7 +362,7 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
                 var retryAfter = RetryAfterPolicy.Of(response);
                 _logger.LogWarning("Configuration hot-load for application '{Application}' failed with {StatusCode} {ReasonPhrase}. Reading key by key until the next attempt in {RetryIn}.",
                     application, (int)response.StatusCode, response.ReasonPhrase, ScheduleHotLoadRetry(application, retryAfter));
-                return;
+                return $"Quilt4Net answered {(int)response.StatusCode} {response.ReasonPhrase}.";
             }
 
             GetResolvedConfigurationResponse result;
@@ -351,35 +373,102 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
             catch (System.Text.Json.JsonException)
             {
                 MarkHotLoadUnsupported("an answer that is not a hot-load");
-                return;
+                return HotLoadUnsupportedProblem;
             }
 
-            var items = result?.Items ?? [];
-            foreach (var item in items)
-            {
-                var cacheKey = BuildCacheKey(item.Key, application);
-                var incoming = new FeatureToggleResponse { Value = item.Value, ValidTo = item.ValidTo };
-                _localCache.AddOrUpdate(cacheKey, incoming, (_, existing) => existing.ValidTo > incoming.ValidTo ? existing : incoming);
-                _failureBackoff.Reset(cacheKey);
-            }
-
-            _failureBackoff.Reset(HotLoadBackoffKey(application));
-            var due = NextHotLoad(result?.ValidTo);
-            _hotLoadDue[application] = due;
+            TakeSet(application, result);
 
             _logger.LogInformation("Configuration hot-load loaded {Count} value(s) in {Elapsed}ms for application '{Application}'. Next load due {Due}.",
-                items.Length, sw.ElapsedMilliseconds, application, due);
+                result?.Items?.Length ?? 0, sw.ElapsedMilliseconds, application, _hotLoadDue[application]);
+            return null;
         }
         catch (OperationCanceledException)
         {
             _logger.LogWarning("Configuration hot-load for application '{Application}' timed out after {Timeout}ms. Reading key by key until the next attempt in {RetryIn}.",
                 application, _options.HttpTimeout.TotalMilliseconds, ScheduleHotLoadRetry(application, null));
+            return $"Quilt4Net did not answer within {_options.HttpTimeout.TotalSeconds:0} seconds.";
         }
         catch (Exception e)
         {
             _logger.LogWarning(e, "Configuration hot-load for application '{Application}' failed: {Message} Reading key by key until the next attempt in {RetryIn}.",
                 application, e.Message, ScheduleHotLoadRetry(application, null));
+            return $"Quilt4Net could not be reached: {e.Message}";
         }
+    }
+
+    public void Apply(ConfigurationSnapshot snapshot)
+    {
+        var application = snapshot.Application ?? string.Empty;
+        TakeSet(application, snapshot.Configuration);
+        Volatile.Write(ref _hotLoadUnsupported, 0);
+        _initialHotLoads.TryAdd(application, new Lazy<Task>(Task.CompletedTask));
+    }
+
+    public async Task<string> ReloadAsync(CancellationToken cancellationToken)
+    {
+        if (!_options.HotLoad) return $"{nameof(RemoteConfigurationOptions.HotLoad)} is switched off, so each value is read by itself when its lifetime runs out.";
+        if (Volatile.Read(ref _hotLoadUnsupported) == 1) return HotLoadUnsupportedProblem;
+
+        var problems = await Task.WhenAll(_applications.Keys.Select(x => LoadResolvedAsync(x, cancellationToken)));
+        return problems.FirstOrDefault(x => x != null);
+    }
+
+    /// <summary>
+    /// Takes a whole set into use, pushed or read. A value read later by the server's clock is kept, since
+    /// a push can overtake an answer already on its way. A key the set no longer holds is dropped.
+    /// </summary>
+    private void TakeSet(string application, GetResolvedConfigurationResponse set)
+    {
+        var items = set?.Items ?? [];
+        var changed = false;
+
+        foreach (var item in items)
+        {
+            var cacheKey = BuildCacheKey(item.Key, application);
+            var incoming = new CachedValue(application, item.Value, item.ValidTo, set!.ResolvedUtc, true);
+            var before = _localCache.GetValueOrDefault(cacheKey);
+            var after = _localCache.AddOrUpdate(cacheKey, incoming, (_, existing) => IsKeptOver(existing, incoming) ? existing : incoming);
+            changed |= before?.Value != after.Value;
+            _failureBackoff.Reset(cacheKey);
+        }
+
+        if (set?.ResolvedUtc is { } resolvedUtc) changed |= DropMissing(application, items, resolvedUtc);
+
+        _failureBackoff.Reset(HotLoadBackoffKey(application));
+        _hotLoadDue[application] = NextHotLoad(set?.ValidTo);
+        _delivery.Received(changed);
+    }
+
+    private bool DropMissing(string application, ResolvedConfigurationItem[] items, DateTime resolvedUtc)
+    {
+        var present = items.Select(x => BuildCacheKey(x.Key, application)).ToHashSet();
+        var dropped = false;
+        foreach (var entry in _localCache)
+        {
+            if (entry.Value.Application != application || present.Contains(entry.Key)) continue;
+            if (entry.Value is not { FromServer: true, Value: not null } || entry.Value.ResolvedUtc >= resolvedUtc) continue;
+            dropped |= _localCache.TryRemove(entry);
+        }
+
+        return dropped;
+    }
+
+    private static bool IsKeptOver(CachedValue existing, CachedValue incoming)
+    {
+        if (existing.ResolvedUtc is { } kept && incoming.ResolvedUtc is { } offered) return kept > offered;
+        return existing.FromServer && existing.ValidTo > incoming.ValidTo;
+    }
+
+    /// <summary>Whether the live connection keeps the value right, so its lifetime does not matter.</summary>
+    private bool IsKeptCurrent(CachedValue cached) =>
+        cached is { FromServer: true, Value: not null } && _delivery.Status.Delivery == ConfigurationDelivery.Live;
+
+    /// <summary>Stores the answer of a single-key read, unless a later value arrived while it was on its way.</summary>
+    private CachedValue Store(string cacheKey, string application, FeatureToggleResponse response)
+    {
+        _failureBackoff.Reset(cacheKey);
+        var incoming = new CachedValue(application ?? string.Empty, response?.Value, response?.ValidTo ?? DateTime.UtcNow, response?.ResolvedUtc, true);
+        return _localCache.AddOrUpdate(cacheKey, incoming, (_, existing) => existing.ResolvedUtc > incoming.ResolvedUtc ? existing : incoming);
     }
 
     private void MarkHotLoadUnsupported(string answer)
@@ -609,6 +698,7 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
 
         var response = await client.SendAsync(request);
         response.EnsureSuccessStatusCode();
+        await ReloadAsync(CancellationToken.None);
     }
 
     public async Task SetValueAsync(string key, string application, string environment, string instance, string value)
@@ -628,14 +718,15 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
 
         var response = await client.SendAsync(request);
         response.EnsureSuccessStatusCode();
+        await ReloadAsync(CancellationToken.None);
     }
 
-    private static T GetCachedOrDefault<T>(FeatureToggleResponse cached, T defaultValue)
+    private static T ValueOrDefault<T>(string value, T defaultValue)
     {
-        if (cached?.Value == null) return defaultValue;
+        if (value == null) return defaultValue;
         try
         {
-            return (T)Convert.ChangeType(cached.Value, typeof(T));
+            return (T)Convert.ChangeType(value, typeof(T));
         }
         catch
         {
@@ -701,16 +792,15 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IDisposable
     /// A <c>429</c>'s <c>Retry-After</c>, which wins over the local back-off: the server stating when
     /// it will be ready beats any client-side guess, in both directions.
     /// </param>
-    private void CacheFailure(string cacheKey, FeatureToggleResponse stale, TimeSpan? overrideDuration = null)
+    private void CacheFailure(string cacheKey, string application, CachedValue stale, TimeSpan? overrideDuration = null)
     {
         var duration = overrideDuration
                        ?? _failureBackoff.Next(cacheKey, _options.FailureCacheDuration, _options.MaxFailureCacheDuration);
-        var failureResponse = new FeatureToggleResponse
-        {
-            Value = stale?.Value,
-            ValidTo = DateTime.UtcNow.Add(duration)
-        };
-        _localCache.AddOrUpdate(cacheKey, failureResponse, (_, _) => failureResponse);
+        var now = DateTime.UtcNow;
+        var failure = new CachedValue(application ?? string.Empty, stale?.Value, now.Add(duration), stale?.ResolvedUtc, false);
+
+        // A push can have delivered the value while the failing read was on its way.
+        _localCache.AddOrUpdate(cacheKey, failure, (_, existing) => existing.FromServer && existing.ValidTo > now ? existing : failure);
     }
 
     private static string BuildKey(FeatureToggleRequest request)
