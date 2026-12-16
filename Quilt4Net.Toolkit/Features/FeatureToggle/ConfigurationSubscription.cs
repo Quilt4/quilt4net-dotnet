@@ -24,4 +24,7 @@ public record ConfigurationSubscriptionEnded
 {
     /// <summary>Why, in a sentence that can be shown to an operator.</summary>
     public required string Reason { get; init; }
+
+    /// <summary>When it stopped, by the server's clock. A set resolved earlier may still arrive after this message.</summary>
+    public required DateTime EndedUtc { get; init; }
 }

@@ -34,6 +34,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Quilt4Net.Toolkit.Api" />
     <InternalsVisibleTo Include="Quilt4Net.Toolkit.Health" />
+    <InternalsVisibleTo Include="Quilt4Net.Toolkit.Live" />
+    <InternalsVisibleTo Include="Quilt4Net.Toolkit.Live.Tests" />
     <InternalsVisibleTo Include="Quilt4Net.Toolkit.Tests" />
     <InternalsVisibleTo Include="Quilt4Net.Toolkit.Api.Tests" />
     <InternalsVisibleTo Include="Quilt4Net.Toolkit.Health.Tests" />
