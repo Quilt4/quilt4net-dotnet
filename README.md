@@ -50,12 +50,21 @@ Blazor component library for content management, language selection, page titles
 
 [Read more](Quilt4Net.Toolkit.Blazor/README.md) | [Server sample](Quilt4Net.Toolkit.Blazor.Server.Sample/) | [WASM sample](Quilt4Net.Toolkit.Blazor.Wasm.Sample/)
 
+### Quilt4Net.Toolkit.Live
+[![NuGet](https://img.shields.io/nuget/v/Quilt4Net.Toolkit.Live)](https://www.nuget.org/packages/Quilt4Net.Toolkit.Live)
+![Nuget](https://img.shields.io/nuget/dt/Quilt4Net.Toolkit.Live)
+
+Live feature toggles and remote configuration for ASP.NET Core hosts: Quilt4Net pushes every change over SignalR, and the host polls while the connection is down. Depends on `Quilt4Net.Toolkit`.
+
+[Read more](Quilt4Net.Toolkit.Live/README.md)
+
 ## Package dependencies
 
 ```
 Quilt4Net.Toolkit              (core, no dependencies on other packages)
 ├── Quilt4Net.Toolkit.Health   (health endpoints, heartbeat, service probe)
 ├── Quilt4Net.Toolkit.Api      (API logging middleware)
+├── Quilt4Net.Toolkit.Live     (configuration pushed over SignalR)
 └── Quilt4Net.Toolkit.Blazor   (Blazor components)
 ```
 
@@ -75,6 +84,9 @@ builder.AddQuilt4NetLogging()
 
 // Feature toggles and remote configuration
 builder.AddQuilt4NetRemoteConfiguration();
+
+// Changes to them pushed over SignalR (Quilt4Net.Toolkit.Live)
+builder.AddQuilt4NetLiveConfiguration();
 
 // Content management (Blazor components)
 builder.AddQuilt4NetBlazorContent();
@@ -108,6 +120,7 @@ All packages read from `appsettings.json` under the `Quilt4Net` section. The sha
 | `Quilt4Net:HealthApi` | Health | Health endpoint options (pattern, controller name, heartbeat, certificate). |
 | `Quilt4Net:ApiLogging` | Api | API logging options (log mode, paths, body size, correlation ID). |
 | `Quilt4Net:RemoteConfiguration` | Toolkit | Remote configuration and feature toggle options (TTL). |
+| `Quilt4Net:LiveConfiguration` | Live | Live configuration options (poll interval while the connection is down). |
 | `Quilt4Net:Content` | Toolkit / Blazor | Content management options (application name, server address, `WarmUpEnabled` bulk cache warm-up and its periodic re-warm, failure back-off). |
 | `Quilt4Net:ApplicationInsights` | Toolkit | Application Insights client options (tenant, workspace, credentials). |
 | `Quilt4Net:HealthClient` | Toolkit | Health client options (remote health API address). |

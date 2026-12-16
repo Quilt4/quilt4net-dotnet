@@ -1,0 +1,76 @@
+@using Microsoft.Extensions.DependencyInjection
+@using Quilt4Net.Toolkit.Features.FeatureToggle
+@implements IDisposable
+@inject IServiceProvider ServiceProvider
+
+@* How a change made on Quilt4Net reaches this application: pushed over SignalR, by polling, or when a value is read. *@
+
+@if (_delivery?.Status is { } status)
+{
+    <div class="quilt4net-delivery" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+        <RadzenBadge BadgeStyle="@Style(status)" Text="@Label(status)" />
+        <span>
+            @Explanation(status)
+            @if (status.LastReceivedUtc is { } received)
+            {
+                <text> Last values received <DateTimeView Date="@received" />.</text>
+            }
+        </span>
+        @if (status.Problem != null)
+        {
+            <span style="color: var(--rz-warning-dark);">@status.Problem</span>
+        }
+    </div>
+}
+
+@code {
+    private IConfigurationDeliveryService _delivery;
+
+    protected override void OnInitialized()
+    {
+        _delivery = ServiceProvider.GetService<IConfigurationDeliveryService>();
+        if (_delivery != null) _delivery.StatusChanged += OnStatusChanged;
+    }
+
+    public void Dispose()
+    {
+        if (_delivery != null) _delivery.StatusChanged -= OnStatusChanged;
+    }
+
+    private void OnStatusChanged(object sender, EventArgs e) => _ = InvokeAsync(StateHasChanged);
+
+    private static string Label(ConfigurationDeliveryStatus status) => status.Delivery switch
+    {
+        ConfigurationDelivery.Live => "Live (SignalR)",
+        ConfigurationDelivery.Connecting => "Connecting",
+        ConfigurationDelivery.Polling => "Polling",
+        ConfigurationDelivery.NoApiKey => "No API key",
+        _ => "On read"
+    };
+
+    private static BadgeStyle Style(ConfigurationDeliveryStatus status) => status.Delivery switch
+    {
+        ConfigurationDelivery.Live => BadgeStyle.Success,
+        ConfigurationDelivery.Connecting => BadgeStyle.Info,
+        ConfigurationDelivery.Polling => BadgeStyle.Warning,
+        ConfigurationDelivery.NoApiKey => BadgeStyle.Danger,
+        _ => BadgeStyle.Light
+    };
+
+    private static string Explanation(ConfigurationDeliveryStatus status) => status.Delivery switch
+    {
+        ConfigurationDelivery.Live => "A change takes effect in this application at once.",
+        ConfigurationDelivery.Connecting => "Opening the SignalR connection to Quilt4Net.",
+        ConfigurationDelivery.Polling => $"The values are read again every {Interval(status.PollInterval)}.",
+        ConfigurationDelivery.NoApiKey => "This application does not reach Quilt4Net, so it uses its own default for every value.",
+        _ => "Each value is read again when its lifetime runs out. Live updates over SignalR are not set up in this application."
+    };
+
+    private static string Interval(TimeSpan? interval) => interval switch
+    {
+        null => "now and then",
+        { TotalSeconds: < 60 } x => $"{x.TotalSeconds:0} seconds",
+        { TotalMinutes: < 2 } => "minute",
+        { } x => $"{x.TotalMinutes:0} minutes"
+    };
+}

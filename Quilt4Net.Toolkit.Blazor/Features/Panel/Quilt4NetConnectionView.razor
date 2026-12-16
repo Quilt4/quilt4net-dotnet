@@ -88,10 +88,6 @@
         <RadzenText TextStyle="TextStyle.H6" Style="margin-top: 0;">Live link</RadzenText>
         <RadzenText TextStyle="TextStyle.Body2" Style="color: var(--rz-text-secondary-color);">How changes made on Quilt4Net reach this application.</RadzenText>
         <RadzenStack Orientation="Orientation.Vertical" Gap="6px" Style="margin-top: 8px;">
-            <div>
-                <RadzenBadge BadgeStyle="BadgeStyle.Base" Text="Not connected" />
-                <strong style="margin-left: 6px;">SignalR push</strong> - not available in this Toolkit version. Changes arrive when a value's lifetime runs out.
-            </div>
             @if (_content != null)
             {
                 var languages = _content.GetCacheStatus();
@@ -116,8 +112,8 @@
             @if (_configuration)
             {
                 <div>
-                    <RadzenBadge BadgeStyle="BadgeStyle.Light" Text="On read" />
-                    <strong style="margin-left: 6px;">Configuration</strong> - each value is read when it is first used and kept for its lifetime.
+                    <strong>Configuration</strong>
+                    <Quilt4Net.Toolkit.Blazor.Features.Configuration.ConfigurationDeliveryView />
                 </div>
             }
         </RadzenStack>

@@ -828,7 +828,9 @@ Set `TogglesOnly="true"` to show only feature toggles, without the filter.
 <RemoteConfigurationAdmin TogglesOnly="true" />
 ```
 
-The component displays a data grid with editors for boolean, integer, and string values. Changes are saved to [Quilt4Net Web](https://quilt4net.com).
+The component displays a data grid with editors for boolean, integer, and string values. Changes are saved to [Quilt4Net Web](https://quilt4net.com). A key without `config:write` sees the values and no editors.
+
+Above the grid it says how a change reaches the application: **Live (SignalR)**, **Polling** with the reason, **Connecting**, **On read** or **No API key**. Live updates need [Quilt4Net.Toolkit.Live](https://github.com/Quilt4/Quilt4Net.Toolkit/tree/master/Quilt4Net.Toolkit.Live). The grid follows values that arrive while it is open. Use `ConfigurationDeliveryView` to show the status on a page of your own.
 
 ### Scope columns and the environment filter
 
@@ -885,8 +887,8 @@ content and send notifications, so put its page behind the application's own rol
 also a component of its own, for an application that wants only some of them.
 
 The **live link** says how changes made on Quilt4Net reach the application. Content is loaded in bulk
-per language over HTTP and reloads when its lifetime runs out; configuration values are read when first
-used and kept for their lifetime. SignalR push is not in this Toolkit version yet.
+per language over HTTP and reloads when its lifetime runs out. Configuration is pushed over SignalR when the
+application uses [Quilt4Net.Toolkit.Live](https://github.com/Quilt4/Quilt4Net.Toolkit/tree/master/Quilt4Net.Toolkit.Live), and is otherwise read when first used and kept for its lifetime.
 
 ## Issue roadmap
 

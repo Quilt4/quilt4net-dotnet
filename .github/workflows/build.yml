@@ -127,6 +127,7 @@ jobs:
             Quilt4Net.Toolkit.Api/Quilt4Net.Toolkit.Api.csproj \
             Quilt4Net.Toolkit.Health/Quilt4Net.Toolkit.Health.csproj \
             Quilt4Net.Toolkit.Blazor/Quilt4Net.Toolkit.Blazor.csproj \
+            Quilt4Net.Toolkit.Live/Quilt4Net.Toolkit.Live.csproj \
             Quilt4Net.Toolkit.Mcp/Quilt4Net.Toolkit.Mcp.csproj; do
             echo "Packing $proj ($VERSION)..."
             dotnet pack "$proj" -c Release --no-build -o ./artifacts -p:PackageVersion="$VERSION"

@@ -84,6 +84,14 @@ back to the entry assembly name — i.e. "this application".
 > resolved to the current application. Pass `application: null` (or set `RemoteConfigurationOptions.Application`)
 > for the previous per-application behavior.
 
+### When a change takes effect
+
+A value is kept for its lifetime, 10 minutes unless the entry or `Ttl` says otherwise, so a change made on Quilt4Net reaches the application when a read finds the lifetime run out. A change the application makes itself, through `IRemoteConfigurationService.SetAsync` or `DeleteAsync`, takes effect in it at once.
+
+An ASP.NET Core host can have changes pushed over SignalR instead, so they take effect within seconds: add [Quilt4Net.Toolkit.Live](https://github.com/Quilt4/Quilt4Net.Toolkit/tree/master/Quilt4Net.Toolkit.Live).
+
+Inject `IConfigurationDeliveryService` to see which applies (`Status`), or to be told when values changed (`ValuesChanged`).
+
 ### RemoteConfigurationOptions
 
 | Property | Default | Description |
