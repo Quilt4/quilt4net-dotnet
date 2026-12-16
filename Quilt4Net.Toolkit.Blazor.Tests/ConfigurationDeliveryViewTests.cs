@@ -57,6 +57,24 @@ public class ConfigurationDeliveryViewTests : BunitContext
     }
 
     [Fact]
+    public void The_time_since_the_last_values_goes_on_while_nothing_changes()
+    {
+        var interval = ConfigurationDeliveryView.ClockInterval;
+        ConfigurationDeliveryView.ClockInterval = TimeSpan.FromMilliseconds(50);
+        try
+        {
+            _delivery.Status = Status(ConfigurationDelivery.Live) with { LastReceivedUtc = DateTime.UtcNow };
+            var cut = Render<ConfigurationDeliveryView>();
+
+            cut.WaitForAssertion(() => cut.Markup.Should().Contain("received 2 s ago"), TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            ConfigurationDeliveryView.ClockInterval = interval;
+        }
+    }
+
+    [Fact]
     public void The_status_shows_also_when_quilt4net_is_not_reached()
     {
         _delivery.Status = Status(ConfigurationDelivery.NoApiKey);

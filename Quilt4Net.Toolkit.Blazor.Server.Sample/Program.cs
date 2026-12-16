@@ -3,6 +3,7 @@ using Quilt4Net.Toolkit.Api;
 using Quilt4Net.Toolkit.Blazor;
 using Quilt4Net.Toolkit.Blazor.Server.Sample.Components;
 using Quilt4Net.Toolkit.Health;
+using Quilt4Net.Toolkit.Live;
 using Radzen;
 using Serilog;
 using Serilog.Events;
@@ -59,6 +60,8 @@ builder.AddQuilt4NetBlazorContent(o =>
 
 builder.AddQuilt4NetApplicationInsightsClient();
 builder.AddQuilt4NetRemoteConfiguration();
+// Changes to it are pushed over SignalR; the Configuration page says whether they are.
+builder.AddQuilt4NetLiveConfiguration();
 
 // The rest of what the Quilt4Net panel (/quilt4net) shows: this instance's heartbeat, sending a
 // notification (needs a key with notification:write; the tab hides without it) and health checks.

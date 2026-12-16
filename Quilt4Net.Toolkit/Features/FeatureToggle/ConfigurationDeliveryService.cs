@@ -48,7 +48,7 @@ internal sealed class ConfigurationDeliveryService : IConfigurationDeliveryServi
         if (current.Delivery != previous.Delivery)
         {
             var level = delivery == ConfigurationDelivery.Polling ? LogLevel.Warning : LogLevel.Information;
-            _logger.Log(level, "Configuration changes now arrive by {Delivery} instead of {Previous}. {Problem}", delivery, previous.Delivery, problem);
+            _logger.Log(level, "Configuration delivery changed from {Previous} to {Delivery}. {Problem}", previous.Delivery, delivery, problem ?? string.Empty);
         }
 
         StatusChanged?.Invoke(this, EventArgs.Empty);

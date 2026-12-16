@@ -44,6 +44,7 @@ public static class LiveConfigurationRegistration
         if (o.PollInterval <= TimeSpan.Zero) throw new InvalidOperationException($"{nameof(LiveConfigurationOptions)}.{nameof(o.PollInterval)} must be longer than zero.");
         services.AddSingleton(Options.Create(o));
 
+        var registered = services.Count;
         services.AddThargaCommunicationClient(ClientName, c =>
         {
             c.ServerAddress = remote.Quilt4NetAddress;
@@ -51,9 +52,24 @@ public static class LiveConfigurationRegistration
             c.ApiKey = remote.ApiKey;
             c.AdditionalAssemblies = [typeof(LiveConfigurationRegistration).Assembly];
         });
+        RemoveUnusableHandlers(services, registered);
 
         services.AddSingleton<LiveConfigurationService>();
         services.AddHostedService(sp => sp.GetRequiredService<LiveConfigurationService>());
+    }
+
+    /// <summary>
+    /// Takes out the library's own message handlers that the registration just added. A named client never
+    /// asks for them, and the service they need is registered for the default client only, so a host that
+    /// validates its container, as every host does in Development, would not start.
+    /// </summary>
+    /// <remarks>Only the ones added here: the application's own default client needs, and keeps, those it added.</remarks>
+    private static void RemoveUnusableHandlers(IServiceCollection services, int registeredBefore)
+    {
+        for (var i = services.Count - 1; i >= registeredBefore; i--)
+        {
+            if (!services[i].IsKeyedService && services[i].ServiceType is { IsInterface: false } type && type.Assembly == typeof(ISignalRHostedService).Assembly) services.RemoveAt(i);
+        }
     }
 
     private static RemoteConfigurationOptions RemoteOptions(IServiceCollection services) =>

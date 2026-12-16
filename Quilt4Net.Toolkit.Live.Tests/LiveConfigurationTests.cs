@@ -3,9 +3,13 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Quilt4Net.Toolkit.Features.FeatureToggle;
 using Quilt4Net.Toolkit.Framework;
+using Tharga.Communication.Client;
+using Tharga.Communication.MessageHandler;
 using Xunit;
+using ClientOptions = Tharga.Communication.Client.CommunicationOptions;
 
 namespace Quilt4Net.Toolkit.Live.Tests;
 
@@ -148,6 +152,28 @@ public class LiveConfigurationTests
         host.Services.GetServices<IHostedService>().Should().NotContain(x => x.GetType().Assembly == typeof(LiveConfigurationRegistration).Assembly);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_application_with_a_connection_of_its_own_keeps_it(bool registeredFirst)
+    {
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
+        // The default client scans assemblies named like this one, and so finds the fake server's handler.
+        builder.Services.AddSingleton<FakeQuilt4NetServer>(_ => throw new InvalidOperationException("No server runs in this test."));
+        if (registeredFirst) builder.AddThargaCommunicationClient(o => o.ClientType = "Own");
+        builder.AddQuilt4NetRemoteConfiguration(o => o.ApiKey = "test-key");
+        builder.AddQuilt4NetLiveConfiguration();
+        if (!registeredFirst) builder.AddThargaCommunicationClient(o => o.ClientType = "Own");
+
+        using var host = builder.Build();
+
+        host.Services.GetRequiredService<IOptions<ClientOptions>>().Value.ClientType.Should().Be("Own");
+        host.Services.GetRequiredService<ISignalRHostedService>().Should().NotBeSameAs(host.Services.GetRequiredKeyedService<ISignalRHostedService>(LiveConfigurationRegistration.ClientName));
+        var handlers = host.Services.GetRequiredService<IHandlerTypeService>().GetAll().Where(x => x.HandlerType.Assembly == typeof(ISignalRHostedService).Assembly).ToArray();
+        handlers.Should().NotBeEmpty();
+        handlers.Should().OnlyContain(x => host.Services.GetService(x.HandlerType) != null, "the application's own client still needs the library's handlers");
+    }
+
     [Fact]
     public void Registered_before_remote_configuration_it_says_what_is_missing()
     {
@@ -158,7 +184,8 @@ public class LiveConfigurationTests
 
     private static async Task<RunningHost> StartHostAsync(FakeQuilt4NetServer server, string apiKey = "test-key")
     {
-        var builder = Host.CreateApplicationBuilder();
+        // Development, where the container is validated when it is built, so a service that cannot be created shows here.
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
         builder.Logging.ClearProviders();
         builder.AddQuilt4NetRemoteConfiguration(o =>
         {
