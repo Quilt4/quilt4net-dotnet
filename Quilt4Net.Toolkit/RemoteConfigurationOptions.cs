@@ -73,4 +73,26 @@ public record RemoteConfigurationOptions
     /// value (subject to <see cref="HttpTimeout"/>), at the cost of blocking on the refresh.
     /// </summary>
     public bool StaleWhileRevalidate { get; set; } = true;
+
+    /// <summary>
+    /// When true (default), the first read for an application loads every value resolved for it in one
+    /// call, and later reads reload the set in the background before it expires. Reads are then served
+    /// from memory instead of one call per key. Keys the server does not have yet are still read one by
+    /// one, which is what creates them.
+    /// </summary>
+    /// <remarks>
+    /// A server without the hot-load endpoint answers 404, after which the client reads key by key for
+    /// the rest of the process, exactly as before.
+    /// </remarks>
+    public bool HotLoad { get; set; } = true;
+
+    /// <summary>
+    /// How often the client reports which keys it has read, so the server's <c>LastUsed</c> is right
+    /// for values served from memory. Default is 1 minute. <see cref="TimeSpan.Zero"/> switches it off.
+    /// </summary>
+    /// <remarks>
+    /// Pending reads are also sent when the host stops, so a short-lived process is reported too. A
+    /// server without the usage endpoint answers 404, after which the client stops recording.
+    /// </remarks>
+    public TimeSpan UsageReportInterval { get; set; } = TimeSpan.FromMinutes(1);
 }

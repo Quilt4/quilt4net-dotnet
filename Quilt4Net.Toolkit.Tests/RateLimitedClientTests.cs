@@ -48,11 +48,13 @@ public class RateLimitedClientTests
         var service = BuildToggleService(prefix, new RecordingLoggerProvider(),
             o => { o.FailureCacheDuration = TimeSpan.FromMilliseconds(50); o.MaxFailureCacheDuration = TimeSpan.FromMilliseconds(50); });
 
+        // The first read makes two calls, the hot-load and the single-key read, and both are told 30s.
         await service.GetToggleAsync("AssistantPanel.Enabled", fallback: false);
+        var afterFirstRead = requestCount();
         await Task.Delay(400, TestContext.Current.CancellationToken);
         await service.GetToggleAsync("AssistantPanel.Enabled", fallback: false);
 
-        requestCount().Should().Be(1,
+        requestCount().Should().Be(afterFirstRead,
             "the server asked for 30s, so the client must wait that long and not fall back to its own 50ms interval");
     }
 

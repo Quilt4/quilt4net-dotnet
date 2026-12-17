@@ -4,10 +4,16 @@
 @using Quilt4Net.Toolkit.Blazor.Framework
 @using Quilt4Net.Toolkit.Features.FeatureToggle
 @using Quilt4Net.Toolkit.Framework
+@implements IDisposable
 @inject IRemoteConfigurationService RemoteConfigurationService
 @inject IServiceProvider ServiceProvider
 @inject DialogService DialogService
 @inject ILogger<RemoteConfigurationAdmin> Logger
+
+@* Outside the wrapper, which replaces its content when Quilt4Net is not reached: that is when it matters most how values arrive. *@
+<div style="margin-bottom: 1rem;">
+    <ConfigurationDeliveryView />
+</div>
 
 <ConnectionWrapper Service="Service.Configuration">
     @if (_model == null)
@@ -134,9 +140,14 @@
     private bool _showInstance;
     private string _hostEnvironmentName;
     private bool _canWrite;
+    private IConfigurationDeliveryService _delivery;
     private ConfigurationKind _kind = ConfigurationKind.All;
     private KindOption[] _kindOptions = [];
 
+    /// <summary>
+    /// What the key may do, when a host has asked already. Without it the component asks: the wrapper in its
+    /// own markup cascades the answer to what it wraps, never to this component.
+    /// </summary>
     [CascadingParameter]
     public WhoAmIResponse Capabilities { get; set; }
 
@@ -153,12 +164,36 @@
         // toolkit's own EnvironmentName record carries (it is built inline in each registration
         // factory, never registered). No host environment simply means no default filter.
         _hostEnvironmentName = ServiceProvider.GetService<IHostEnvironment>()?.EnvironmentName;
+
+        _delivery = ServiceProvider.GetService<IConfigurationDeliveryService>();
+        if (_delivery != null) _delivery.ValuesChanged += OnValuesChanged;
     }
+
+    public void Dispose()
+    {
+        if (_delivery != null) _delivery.ValuesChanged -= OnValuesChanged;
+    }
+
+    private void OnValuesChanged(object sender, EventArgs e) => _ = InvokeAsync(TryReloadDataAsync);
 
     protected override async Task OnParametersSetAsync()
     {
-        _canWrite = Capabilities?.HasScope("config:write") ?? true;
+        var capabilities = Capabilities ?? await KeyCapabilitiesAsync();
+        _canWrite = capabilities?.HasScope("config:write") ?? true;
 
+        await TryReloadDataAsync();
+
+        await base.OnParametersSetAsync();
+    }
+
+    private async Task<WhoAmIResponse> KeyCapabilitiesAsync()
+    {
+        var connection = ServiceProvider.GetService<IConnectionService>();
+        return connection == null ? null : (await connection.CanConnectAsync(Service.Configuration)).Capabilities;
+    }
+
+    private async Task TryReloadDataAsync()
+    {
         try
         {
             await ReloadDataAsync();
@@ -167,8 +202,6 @@
         {
             Logger.LogWarning(e, e.Message);
         }
-
-        await base.OnParametersSetAsync();
     }
 
     private async Task ReloadDataAsync()

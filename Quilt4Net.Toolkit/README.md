@@ -84,6 +84,14 @@ back to the entry assembly name — i.e. "this application".
 > resolved to the current application. Pass `application: null` (or set `RemoteConfigurationOptions.Application`)
 > for the previous per-application behavior.
 
+### When a change takes effect
+
+A value is kept for its lifetime, 10 minutes unless the entry or `Ttl` says otherwise, so a change made on Quilt4Net reaches the application when a read finds the lifetime run out. A change the application makes itself, through `IRemoteConfigurationService.SetAsync` or `DeleteAsync`, takes effect in it at once.
+
+An ASP.NET Core host can have changes pushed over SignalR instead, so they take effect within seconds: add [Quilt4Net.Toolkit.Live](https://github.com/Quilt4/Quilt4Net.Toolkit/tree/master/Quilt4Net.Toolkit.Live).
+
+Inject `IConfigurationDeliveryService` to see which applies (`Status`), or to be told when values changed (`ValuesChanged`).
+
 ### RemoteConfigurationOptions
 
 | Property | Default | Description |
@@ -97,6 +105,8 @@ back to the entry assembly name — i.e. "this application".
 | `FailureCacheDuration` | `5s` | How long to stop calling for a key after a **failed** call. Doubles per consecutive failure up to `MaxFailureCacheDuration`, and resets on the first success. |
 | `MaxFailureCacheDuration` | `5m` | Ceiling for that back-off, so a sustained outage settles into a low request rate instead of retrying every few seconds per key. |
 | `MetricsEnabled` | `true` | Publish configuration resolutions on the `Quilt4Net.Toolkit.Configuration` meter (see *Metrics* below). |
+| `HotLoad` | `true` | The first read for an application loads every value resolved for it in one call, and later reads reload the set in the background at 80% of its lifetime, so reads are served from memory instead of one call per key. Keys the server does not have yet are still read one by one, which is what creates them. Works in every host, WebAssembly included, since it is driven by reads. A server without the endpoint answers 404 and the client reads key by key. |
+| `UsageReportInterval` | `1m` | How often the client tells the server which keys it read, so a value served from memory is not reported as unused. One entry per key, with the latest read and the caller's default. What is pending is also sent when the host stops. `TimeSpan.Zero` switches it off; a server without the endpoint answers 404 and the client stops recording. |
 
 Configuration path: `Quilt4Net:RemoteConfiguration`
 
