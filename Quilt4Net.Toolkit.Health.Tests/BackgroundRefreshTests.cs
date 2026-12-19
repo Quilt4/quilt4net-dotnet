@@ -265,6 +265,23 @@ public class BackgroundRefreshTests
     }
 
     [Fact]
+    public async Task The_refresher_can_be_stopped_after_it_is_disposed()
+    {
+        // WebApplicationFactory stops the host while the application's own Run stops and disposes it, so a
+        // hosted service can be asked to stop after its container disposed it. This threw ObjectDisposedException.
+        var h = new Harness();
+        h.Options.AddComponent(new CountingCheck().Component("mail", refreshInBackground: true));
+        var refresher = h.Refresher;
+        await refresher.StartAsync(TestContext.Current.CancellationToken);
+        await refresher.StopAsync(TestContext.Current.CancellationToken);
+
+        await h.DisposeAsync();
+
+        var stopAgain = () => refresher.StopAsync(TestContext.Current.CancellationToken);
+        await stopAgain.Should().NotThrowAsync();
+    }
+
+    [Fact]
     public async Task CheckedAt_is_shown_for_cached_components_only()
     {
         await using var h = new Harness();
