@@ -30,7 +30,13 @@ internal sealed class RemoteReleaseNoteService : IReleaseNoteService
         _logger = logger;
     }
 
-    public async Task<ReleaseNoteDto> GetAsync(string version, string application = null, CancellationToken cancellationToken = default)
+    public Task<ReleaseNoteDto> GetAsync(string version, string application = null, CancellationToken cancellationToken = default)
+        => GetVersionAsync(version, new ReleaseNoteQuery { Application = application }, cancellationToken);
+
+    public Task<ReleaseNoteDeltaDto> GetDeltaAsync(string sinceVersion, bool includePreRelease = false, string application = null, CancellationToken cancellationToken = default)
+        => GetRangeAsync(sinceVersion, null, new ReleaseNoteQuery { IncludePreRelease = includePreRelease, Application = application }, cancellationToken);
+
+    public async Task<ReleaseNoteDto> GetVersionAsync(string version, ReleaseNoteQuery query = null, CancellationToken cancellationToken = default)
     {
         if (!HasApiKey()) return null;
 
@@ -40,11 +46,11 @@ internal sealed class RemoteReleaseNoteService : IReleaseNoteService
             return null;
         }
 
-        var query = $"application={WebUtility.UrlEncode(ResolveApplication(application))}&version={WebUtility.UrlEncode(parsed.Original)}";
-        return await GetAsync<ReleaseNoteDto>($"Api/ReleaseNote?{query}", $"release note {parsed.Original}", cancellationToken);
+        var parameters = $"application={WebUtility.UrlEncode(ResolveApplication(query?.Application))}&version={WebUtility.UrlEncode(parsed.Original)}{EnvironmentParameter(query)}";
+        return await GetAsync<ReleaseNoteDto>($"Api/ReleaseNote?{parameters}", $"release note {parsed.Original}", cancellationToken);
     }
 
-    public async Task<ReleaseNoteDeltaDto> GetDeltaAsync(string sinceVersion, bool includePreRelease = false, string application = null, CancellationToken cancellationToken = default)
+    public async Task<ReleaseNoteDeltaDto> GetRangeAsync(string fromVersion, string toVersion = null, ReleaseNoteQuery query = null, CancellationToken cancellationToken = default)
     {
         if (!HasApiKey()) return ReleaseNoteDeltaDto.Empty;
 
@@ -52,24 +58,48 @@ internal sealed class RemoteReleaseNoteService : IReleaseNoteService
         // alternative reading — "send everything" — is how this endpoint would turn into a scan of a
         // team's entire release history. The server refuses the same call with a 400; short-circuiting
         // here means the common case costs nothing rather than a round trip to be told no.
-        if (string.IsNullOrWhiteSpace(sinceVersion))
+        if (string.IsNullOrWhiteSpace(fromVersion))
         {
-            _logger?.LogDebug("Release note delta asked for with no version to start from. No request was made.");
+            _logger?.LogDebug("Release notes asked for with no version to start from. No request was made.");
             return ReleaseNoteDeltaDto.Empty;
         }
 
-        if (!SemanticVersion.TryParse(sinceVersion, out var parsed))
+        if (!SemanticVersion.TryParse(fromVersion, out var from))
         {
             // Logged louder than the empty case on purpose: an unparsable version is a caller bug
             // (a 'v' prefix, a four-part assembly version), and returning an empty delta for it looks
             // exactly like "you are up to date".
-            _logger?.LogWarning("Release note delta asked for since '{SinceVersion}', which is not a SemVer 2.0 version. No request was made, and no news will be shown.", sinceVersion);
+            _logger?.LogWarning("Release notes asked for since '{SinceVersion}', which is not a SemVer 2.0 version. No request was made, and no news will be shown.", fromVersion);
             return ReleaseNoteDeltaDto.Empty;
         }
 
-        var query = $"application={WebUtility.UrlEncode(ResolveApplication(application))}&sinceVersion={WebUtility.UrlEncode(parsed.Original)}&includePreRelease={(includePreRelease ? "true" : "false")}";
-        return await GetAsync<ReleaseNoteDeltaDto>($"Api/ReleaseNote/delta?{query}", $"release notes since {parsed.Original}", cancellationToken) ?? ReleaseNoteDeltaDto.Empty;
+        SemanticVersion to = null;
+        if (toVersion != null)
+        {
+            if (!SemanticVersion.TryParse(toVersion, out to))
+            {
+                _logger?.LogWarning("Release notes asked for up to '{ToVersion}', which is not a SemVer 2.0 version. No request was made, and no news will be shown.", toVersion);
+                return ReleaseNoteDeltaDto.Empty;
+            }
+
+            // After 'from' up to and including 'to' holds nothing unless 'to' is newer.
+            if (to <= from)
+            {
+                _logger?.LogDebug("Release notes asked for from {FromVersion} to {ToVersion}, which holds no version. No request was made.", from.Original, to.Original);
+                return ReleaseNoteDeltaDto.Empty;
+            }
+        }
+
+        var parameters = $"application={WebUtility.UrlEncode(ResolveApplication(query?.Application))}&sinceVersion={WebUtility.UrlEncode(from.Original)}"
+                         + (to == null ? string.Empty : $"&toVersion={WebUtility.UrlEncode(to.Original)}")
+                         + $"&includePreRelease={(query?.IncludePreRelease == true ? "true" : "false")}"
+                         + EnvironmentParameter(query);
+        var what = to == null ? $"release notes since {from.Original}" : $"release notes from {from.Original} to {to.Original}";
+        return await GetAsync<ReleaseNoteDeltaDto>($"Api/ReleaseNote/delta?{parameters}", what, cancellationToken) ?? ReleaseNoteDeltaDto.Empty;
     }
+
+    private static string EnvironmentParameter(ReleaseNoteQuery query)
+        => string.IsNullOrWhiteSpace(query?.Environment) ? string.Empty : $"&environment={WebUtility.UrlEncode(query.Environment)}";
 
     private async Task<T> GetAsync<T>(string route, string what, CancellationToken cancellationToken)
         where T : class

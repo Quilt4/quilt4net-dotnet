@@ -394,10 +394,13 @@ triggers a content reload. Genuinely slow server round-trips are logged at `Warn
 
 ## Release notes
 
-Publish one markdown note per application version, and let an application ask what has changed
-since the version it last showed a user — "what's new since you were last here".
+A build posts what changed in a version as a list of changes, each with an optional label
+(`Feature`, `Bugfix`, `Technical`, or any text), and an optional markdown summary. A deploy step
+records the environments the version was released to, and when. An application then reads one
+version, or every version between two, and can limit that to what was released to its own
+environment — "what's new since you were last here".
 
-The toolkit is the **reading** half. Notes are **written** over plain REST or MCP from a release
+The toolkit is the **reading** half. Notes and releases are **written** over plain REST or MCP from a
 pipeline, which needs no NuGet dependency. Registration comes with content, since it is the same
 server, the same api key and the same application name:
 
@@ -406,15 +409,21 @@ builder.AddQuilt4NetContent();
 ```
 
 ```csharp
-var news = await _releaseNoteService.GetDeltaAsync(lastSeenVersion);
+var news = await _releaseNoteService.GetRangeAsync(lastSeenVersion, query: new ReleaseNoteQuery { Environment = "Production" });
 if (news.HasNews)
 {
-    Render(news.Markdown);          // every note, newest first, already concatenated
-    Remember(news.LatestVersion);   // the mark to pass in next time
+    foreach (var note in news.Notes)           // newest first, one per version
+    foreach (var change in note.Changes)       // in the order they were posted
+        Render(note.Version, change.Label, change.Text);
+
+    Remember(news.LatestVersion);              // the mark to pass in next time
 }
 ```
 
-Three things about it are deliberate:
+`news.Markdown` holds the same notes as one markdown block (each summary followed by its changes as a
+list), for a page that would rather render than build.
+
+Four things about it are deliberate:
 
 **You own the "last seen" mark.** The server keeps no per-visitor state, and neither does the
 toolkit. Store `LatestVersion` wherever you already keep per-user settings, and pass it back next
@@ -430,10 +439,21 @@ looks exactly like "you are up to date".
 `1.10.0` sorts before `1.9.0` as a string. `SemanticVersion` is public if you want the same parsing
 and comparison the server uses.
 
+**An environment counts only what was released there.** With `ReleaseNoteQuery.Environment` set, a
+version that was posted but never released to that environment is left out, so an application in
+Production does not announce a version that only reached test. Without it, every posted version
+counts. Environment names are matched exactly as the release step wrote them.
+
 | Member | Description |
 |--------|-------------|
-| `GetDeltaAsync(sinceVersion, includePreRelease, application)` | Everything newer than `sinceVersion`, newest first. Never null: nothing new, nothing to ask from, and a server that did not answer all come back empty. Pre-releases are left out unless asked for. |
-| `GetAsync(version, application)` | One version's note, or `null` when it has none. |
+| `GetRangeAsync(fromVersion, toVersion, query)` | Every version after `fromVersion` up to and including `toVersion` (or the latest when it is `null`), newest first, each with its changes and releases. Capped at 50 with `Truncated`. Never null: nothing in range, nothing to start from, and a server that did not answer all come back empty. A `toVersion` not newer than `fromVersion` is empty without a request. |
+| `GetVersionAsync(version, query)` | One version's note with its changes and releases, or `null` when it has none, or when `query.Environment` is set and it was not released there. |
+| `GetDeltaAsync(sinceVersion, includePreRelease, application)` | `GetRangeAsync` to the latest, kept for existing callers. |
+| `GetAsync(version, application)` | `GetVersionAsync` without an environment, kept for existing callers. |
+
+`ReleaseNoteQuery` carries `Environment`, `IncludePreRelease` (pre-releases are left out of a range
+unless asked for) and `Application` (the configured application when `null`). `ReleaseNoteLabels`
+has the three suggested labels as constants.
 
 Release notes are decoration, so every failure degrades quietly — a page that cannot show its news
 still renders. A **403** is logged as a warning with the server's own sentence: either the key lacks
@@ -443,25 +463,43 @@ than a fault. Any other failure is logged as an error.
 ### Minting a key
 
 In the Quilt4Net.Server admin UI under **Api → Api Key**. `release:read` comes with any key at Viewer
-level or above, so a consuming application's existing key can already read the news. **`release:write`
-is registered at Administrator**, so a key only carries it at that access level or as an explicit
-scope override — publishing is a release-pipeline action, and every application key holds `User` for
-content write-back, which would otherwise let any app embedding the toolkit announce a version. For
-publishing over MCP the key also needs `mcp:discover`.
+level or above, so a consuming application's existing key can already read the news. `release:write`
+comes with any key at User level or above, which is where every application's key sits, so a
+pipeline can publish with the key its application already uses. For publishing over MCP the key also
+needs `mcp:discover`.
 
-### Publishing a note
+### Publishing a version's changes
 
-Not through this package — a release step should not need a NuGet reference to write one document:
+Not through this package — a build step should not need a NuGet reference to write one document:
 
 ```bash
 curl -X POST https://quilt4net.com/Api/ReleaseNote \
   -H "X-API-KEY: $QUILT4NET_KEY" -H "Content-Type: application/json" \
-  -d '{"application":"MyApp","version":"1.4.0","markdown":"## 1.4.0\n- Faster search"}'
+  -d '{"application":"MyApp","version":"1.4.0","changes":[
+        {"label":"Feature","text":"Search by date"},
+        {"label":"Bugfix","text":"Paging keeps the filter"},
+        {"text":"Faster start"}]}'
 ```
 
-Or the MCP tool `quilt4net.release_note.publish`, for a release step driven by an agent. Publishing a
-version again replaces its body, so a rerun or a fixed typo leaves one note rather than two, and a
-version that is not strict SemVer is refused there and then — ordering is what the delta is built on.
+`markdown` is an optional summary beside the changes; a note needs at least one of the two. Posting a
+version again replaces its summary and changes and keeps its releases, so a rerun leaves one note
+rather than two. A version that is not strict SemVer is refused there and then. Or use the MCP tool
+`quilt4net.release_note.publish`, for a build step driven by an agent.
+
+### Recording a release
+
+The deploy step says where the version went:
+
+```bash
+curl -X POST https://quilt4net.com/Api/ReleaseNote/release \
+  -H "X-API-KEY: $QUILT4NET_KEY" -H "Content-Type: application/json" \
+  -d '{"application":"MyApp","version":"1.4.0","environment":"Production"}'
+```
+
+`releasedUtc` is optional and defaults to now. A version has one date per environment: releasing it
+to the same environment again moves the date. A release for a version with no note yet records the
+version, so the build and the deploy can run in either order. The MCP tool is
+`quilt4net.release_note.release`.
 
 ## Notifications
 
