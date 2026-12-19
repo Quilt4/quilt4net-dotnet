@@ -22,7 +22,7 @@ their settings and content from Quilt4Net and report back to it.
 [![NuGet](https://img.shields.io/nuget/v/Quilt4Net.Toolkit)](https://www.nuget.org/packages/Quilt4Net.Toolkit)
 ![Nuget](https://img.shields.io/nuget/dt/Quilt4Net.Toolkit)
 
-Core library providing feature toggles, remote configuration, content management, health check client, Application Insights client, universal telemetry tagging (`AddQuilt4NetLogging`), and measure/count logging extensions. Used by all other packages in this repository.
+Core library providing feature toggles, remote configuration, content management, release notes and documents, health check client, Application Insights client, universal telemetry tagging (`AddQuilt4NetLogging`), and measure/count logging extensions. Used by all other packages in this repository.
 
 [Read more](Quilt4Net.Toolkit/README.md) | [Console sample](Quilt4Net.Toolkit.Console.Sample/)
 

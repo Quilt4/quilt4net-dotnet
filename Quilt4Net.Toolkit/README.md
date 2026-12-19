@@ -464,9 +464,10 @@ than a fault. Any other failure is logged as an error.
 
 In the Quilt4Net.Server admin UI under **Api → Api Key**. `release:read` comes with any key at Viewer
 level or above, so a consuming application's existing key can already read the news. `release:write`
-comes with any key at User level or above, which is where every application's key sits, so a
-pipeline can publish with the key its application already uses. For publishing over MCP the key also
-needs `mcp:discover`.
+comes only with keys at **Administrator** level or above, and not with the User-level key every
+application holds: a browser application's key is public, and reading the news must not let it
+announce a version. Give the pipeline a key of its own, a **Custom** key with `release:write` as its
+only scope. For publishing over MCP the key also needs `mcp:discover`.
 
 ### Publishing a version's changes
 
@@ -500,6 +501,88 @@ curl -X POST https://quilt4net.com/Api/ReleaseNote/release \
 to the same environment again moves the date. A release for a version with no note yet records the
 version, so the build and the deploy can run in either order. The MCP tool is
 `quilt4net.release_note.release`.
+
+## Documents
+
+Named texts an application publishes and must be able to prove later: its terms and conditions
+(`toc`), its data processing agreement (`dpa`), a privacy policy. Each document has **versions**, each
+version has a **text per language**, and each text carries its **format** (`text/plain`,
+`text/markdown`, `text/html` or any other value) and two **checksums**: MD5 and SHA-256 of its UTF-8
+bytes, as lower-case hex.
+
+A version is a draft until it is published, with a date that may lie ahead. Once published its texts
+are **frozen**, so a checksum stays true for good; a correction is a new version. A translation may
+still be added to a published version, and its `AddedUtc` then shows it came later.
+
+The toolkit is the **reading** half, registered with content:
+
+```csharp
+builder.AddQuilt4NetContent();
+```
+
+```csharp
+var terms = await _documentService.GetLatestAsync("toc", language: "sv");
+if (terms != null)
+{
+    Render(terms.Title, terms.Format, terms.Content);
+
+    // What the user accepted: the version and the SHA-256 of the exact text shown.
+    RecordAcceptance(user, terms.Name, terms.Version, terms.Sha256);
+}
+```
+
+**The latest version is the one whose publish date most recently passed.** A version published with
+a future date is scheduled: it becomes the latest on that date, with no call needed then.
+
+**A language the version lacks falls back to the default language.** `IsFallback` says so, and
+`Language` says which language came back. An application that must show a user the text in their
+own language checks it. The language is a code such as `sv`, the team's language key, or `null` for
+the team's default language.
+
+**`IsIntact()` checks a text against its checksums.** It recomputes SHA-256, and MD5 outside the
+browser (.NET has no MD5 in Blazor WebAssembly), from the content as received. `DocumentChecksums`
+has the two hash functions, for a reader that stored a hash and wants to check a text against it later.
+
+| Member | Description |
+|--------|-------------|
+| `GetLatestAsync(name, language, application)` | The latest published version in the language asked for, or `null` when there is none. |
+| `GetVersionAsync(name, version, language, application)` | One published version, or `null`. |
+| `GetVersionsAsync(name, application)` | The published versions, newest first, each with its languages, formats and checksums, without the texts. Never null. |
+| `GetDocumentsAsync(application)` | The application's documents with their latest published version. Never null. |
+
+Names are lower-case letters, digits and hyphens (`toc`, `privacy-policy`). Versions are free text of
+letters, digits, `.`, `-`, `_` and `+` (`3`, `2026-01`, `v2.1`), unique per document. A name or version
+outside those rules is not sent and logs a warning. Like release notes, every failure degrades to
+`null` or an empty list, and a **403** is logged as a warning with the server's sentence.
+
+### Keys
+
+Reading needs `document:read`, which comes with any key at Viewer level or above, so an application's
+existing key reads its documents. Publishing needs `document:manage`, which comes only with keys at
+**Administrator** level or above, never with the User-level key every application holds. Give whoever
+publishes a **Custom** key with `document:manage` as its only scope. The two scopes are independent:
+a manage-only key publishes but does not read.
+
+### Publishing a version
+
+Not through this package. Write each language's text into the version, then publish it:
+
+```bash
+curl -X PUT "https://quilt4net.com/Api/Document/toc/versions/3/texts/sv?application=MyApp" \
+  -H "X-API-KEY: $QUILT4NET_KEY" -H "Content-Type: application/json" \
+  -d '{"title":"Allmänna villkor","format":"text/markdown","content":"# Allmänna villkor\n..."}'
+
+curl -X POST "https://quilt4net.com/Api/Document/toc/versions/3/publish?application=MyApp" \
+  -H "X-API-KEY: $QUILT4NET_KEY" -H "Content-Type: application/json" \
+  -d '{"publishedUtc":"2027-01-01T00:00:00Z"}'
+```
+
+The first text creates the version as a draft; a draft's texts can be written again. Publishing needs
+at least one text, and `publishedUtc` defaults to now. A scheduled version can be withdrawn to a draft
+(`POST .../withdraw`) until its date comes; after that it cannot, since someone may have accepted it.
+A draft can be deleted (`DELETE .../versions/{version}`); a published version cannot. The language in
+the path is a code such as `sv`, the team's language key, or `default`. Over MCP the tools are
+`quilt4net.document.put_text`, `publish`, `withdraw` and `delete_draft`.
 
 ## Notifications
 
