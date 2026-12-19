@@ -128,5 +128,15 @@ public static class ContentRegistration
             var logger = s.GetService<ILogger<Features.ReleaseNotes.RemoteReleaseNoteService>>();
             return new Features.ReleaseNotes.RemoteReleaseNoteService(co, httpClientFactory, logger);
         });
+
+        // Documents ride on the same registration for the same reason: one connection, configured once.
+        // Reading only; texts are written and published over REST/MCP with a document:manage key.
+        services.AddSingleton<Features.Documents.IDocumentService>(s =>
+        {
+            var co = s.GetService<IOptions<ContentOptions>>();
+            var httpClientFactory = s.GetRequiredService<IHttpClientFactory>();
+            var logger = s.GetService<ILogger<Features.Documents.RemoteDocumentService>>();
+            return new Features.Documents.RemoteDocumentService(co, httpClientFactory, logger);
+        });
     }
 }
