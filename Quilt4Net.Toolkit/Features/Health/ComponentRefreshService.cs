@@ -138,9 +138,12 @@ internal sealed class ComponentRefreshService : BackgroundService
 
     public override void Dispose()
     {
-        // The base cancels the stopping token, which cancels _stopping through ExecuteAsync's registration.
+        // Cancelled, never disposed: the host can ask a service to stop after its container disposed it, as
+        // WebApplicationFactory does while the application's own Run stops and disposes the host, and a probe
+        // can still read _stoppingToken. BackgroundService treats its own token source the same way; a source
+        // with no timer holds nothing that needs disposing.
+        _stopping.Cancel();
         base.Dispose();
-        _stopping.Dispose();
     }
 
     private async Task<RunTaskResult> RunInOwnScopeAsync(Component fallback, string name)
