@@ -34,4 +34,7 @@ internal record CachedContent
 
     /// <inheritdoc cref="ServedLanguageKey"/>
     public bool IsStageFallback { get; init; }
+
+    /// <summary>When the server started reading the value, by its clock. Null for a default, and from an older server.</summary>
+    public DateTime? ResolvedUtc { get; init; }
 }

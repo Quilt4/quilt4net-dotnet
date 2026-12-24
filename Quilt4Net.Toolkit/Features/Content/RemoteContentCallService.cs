@@ -13,7 +13,7 @@ using Quilt4Net.Toolkit.Framework;
 
 namespace Quilt4Net.Toolkit.Features.Content;
 
-internal class RemoteContentCallService : IRemoteContentCallService, IDisposable
+internal class RemoteContentCallService : IRemoteContentCallService, IContentStore, IDisposable
 {
     private static readonly TimeSpan FallbackCacheDuration = TimeSpan.FromMinutes(10);
 
@@ -37,6 +37,18 @@ internal class RemoteContentCallService : IRemoteContentCallService, IDisposable
     private readonly FailureBackoff _failureBackoff = new();
     private readonly ConcurrentDictionary<Guid, byte> _warmedLanguages = new();
     private readonly ConcurrentDictionary<Guid, ContentWarmUp> _warmUps = new();
+
+    /// <summary>Every application and language read so far, with the server's time of its last bulk load.</summary>
+    private readonly ConcurrentDictionary<(string Application, Guid LanguageKey), DateTime?> _sets = new();
+
+    /// <summary>The bulk loads on their way.</summary>
+    private readonly ConcurrentDictionary<(string Application, Guid LanguageKey), Task> _loads = new();
+
+    /// <summary>When a key was removed, so that an answer read before that does not bring it back.</summary>
+    private readonly Dictionary<string, DateTime> _removed = new();
+
+    /// <summary>Held while deciding which of two values to keep. Reads do not take it.</summary>
+    private readonly Lock _writeLock = new();
     private long _observedContentTtlTicks;
     private int _missingApiKeyWarned;
     private Language[] _languages;
@@ -49,12 +61,14 @@ internal class RemoteContentCallService : IRemoteContentCallService, IDisposable
     public const string HttpClientName = "Quilt4Net.Content";
 
     private readonly IHttpClientFactory _httpClientFactory;
+    private readonly ContentDeliveryService _delivery;
 
-    public RemoteContentCallService(EnvironmentName environmentName, IOptions<ContentOptions> contentOptions, IHttpClientFactory httpClientFactory, ILogger<RemoteContentCallService> logger)
+    public RemoteContentCallService(EnvironmentName environmentName, IOptions<ContentOptions> contentOptions, IHttpClientFactory httpClientFactory, ContentDeliveryService delivery, ILogger<RemoteContentCallService> logger)
     {
         _environmentName = environmentName;
         _contentOptions = contentOptions.Value;
         _httpClientFactory = httpClientFactory;
+        _delivery = delivery;
         _logger = logger;
 
         _meter = new Meter(Quilt4NetMetrics.ContentMeterName);
@@ -69,6 +83,51 @@ internal class RemoteContentCallService : IRemoteContentCallService, IDisposable
     }
 
     public void Dispose() => _meter.Dispose();
+
+    public event EventHandler SubscriptionChanged;
+
+    public ContentSubscription Subscription => new()
+    {
+        Environment = _environmentName.Name,
+        Sets = _sets.Keys.Select(x => new ContentSet { Application = x.Application, LanguageKey = x.LanguageKey }).ToArray(),
+        Ttl = _contentOptions.CacheDuration
+    };
+
+    public void Apply(ContentUpdate update)
+    {
+        var application = update.Application ?? string.Empty;
+        var changed = Take(application, update.LanguageKey, update.Items, update.ValidTo, update.ResolvedUtc, out _);
+        foreach (var key in update.RemovedKeys ?? [])
+        {
+            if (Remove(BuildCacheKey(key, update.LanguageKey, application), update.ResolvedUtc)) changed.Add(key);
+        }
+
+        _delivery.Received(application, update.LanguageKey, changed);
+    }
+
+    public async Task<string> ReloadAsync(IReadOnlyCollection<ContentSetStarted> sets, CancellationToken cancellationToken)
+    {
+        string problem = null;
+        foreach (var set in sets)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var application = set.Application ?? string.Empty;
+            if (_loads.TryGetValue((application, set.LanguageKey), out var running)) await running.WaitAsync(cancellationToken);
+            if (_sets.TryGetValue((application, set.LanguageKey), out var loadedUtc) && loadedUtc >= set.SinceUtc) continue;
+
+            // Shared content has no bulk endpoint, so its keys are read again one by one, as they are used.
+            if (application.Length == 0) Expire(application, set.LanguageKey);
+            else problem = await LoadAsync(set.LanguageKey, application) ?? problem;
+        }
+
+        return problem;
+    }
+
+    private void Track(string application, Guid languageKey)
+    {
+        if (_sets.TryAdd((application ?? string.Empty, languageKey), null)) SubscriptionChanged?.Invoke(this, EventArgs.Empty);
+    }
 
     public async Task<(string Value, bool Success)> GetContentAsync(string key, string defaultValue, Guid languageKey, ContentFormat? contentType, string application = null, IReadOnlyDictionary<string, string> translations = null)
     {
@@ -112,6 +171,7 @@ internal class RemoteContentCallService : IRemoteContentCallService, IDisposable
         var effectiveApplication = ResolveApplication(application);
         var cacheKey = BuildCacheKey(key, languageKey, effectiveApplication);
         var fallbackValue = LocalFallback(defaultValue, languageKey, translations);
+        Track(effectiveApplication, languageKey);
 
         try
         {
@@ -382,21 +442,39 @@ internal class RemoteContentCallService : IRemoteContentCallService, IDisposable
         return result;
     }
 
-    public Task WarmCacheAsync(Guid languageKey, string application = null) => WarmCacheAsync(languageKey, application, isRetry: false);
+    public Task WarmCacheAsync(Guid languageKey, string application = null) => LoadAsync(languageKey, application);
+
+    /// <summary>Loads a whole application and language in one call. Returns what went wrong, or null.</summary>
+    private async Task<string> LoadAsync(Guid languageKey, string application)
+    {
+        if (string.IsNullOrEmpty(_contentOptions.ApiKey)) return null;
+        if (Language.IsPseudo(languageKey)) return null;
+
+        var effectiveApplication = ResolveApplication(application);
+        if (string.IsNullOrEmpty(effectiveApplication)) return null;
+
+        Track(effectiveApplication, languageKey);
+
+        var set = (effectiveApplication, languageKey);
+        var load = LoadSetAsync(effectiveApplication, languageKey, isRetry: false);
+        _loads[set] = load;
+        try
+        {
+            return await load;
+        }
+        finally
+        {
+            _loads.TryRemove(new KeyValuePair<(string, Guid), Task>(set, load));
+        }
+    }
 
     /// <summary>
     /// <paramref name="isRetry"/> stops a rate-limited warm-up retrying itself more than once: a
     /// second rejection falls through to the ordinary failure path rather than looping against a
-    /// server that is still shedding.
+    /// server that is still shedding. Returns what went wrong, or null.
     /// </summary>
-    private async Task WarmCacheAsync(Guid languageKey, string application, bool isRetry)
+    private async Task<string> LoadSetAsync(string effectiveApplication, Guid languageKey, bool isRetry)
     {
-        if (string.IsNullOrEmpty(_contentOptions.ApiKey)) return;
-        if (Language.IsPseudo(languageKey)) return;
-
-        var effectiveApplication = ResolveApplication(application);
-        if (string.IsNullOrEmpty(effectiveApplication)) return;
-
         var sw = Stopwatch.StartNew();
         try
         {
@@ -410,10 +488,11 @@ internal class RemoteContentCallService : IRemoteContentCallService, IDisposable
 
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
-                RecordWarmUp(languageKey, 0, "The server has no bulk content endpoint; values load one at a time.");
+                const string problem = "The server has no bulk content endpoint; values load one at a time.";
+                RecordWarmUp(languageKey, 0, problem);
                 _logger.LogInformation("Content warm-up endpoint unavailable (404) for application '{Application}' in environment '{Environment}', language '{LanguageKey}'. Server predates bulk content; falling back to per-key fetching.",
                     effectiveApplication, _environmentName.Name, languageKey);
-                return;
+                return problem;
             }
 
             // A rate-limited warm-up is the one failure worth waiting out rather than falling through.
@@ -429,14 +508,14 @@ internal class RemoteContentCallService : IRemoteContentCallService, IDisposable
                     _logger.LogWarning("Content warm-up rate limited (429) for application '{Application}', language '{LanguageKey}'. Retrying in {RetryAfter} rather than falling back to per-key fetching.",
                         effectiveApplication, languageKey, retryAfter);
                     await Task.Delay(retryAfter.Value);
-                    await WarmCacheAsync(languageKey, application, isRetry: true);
-                    return;
+                    return await LoadSetAsync(effectiveApplication, languageKey, isRetry: true);
                 }
 
-                RecordWarmUp(languageKey, 0, "Rate limited by the server; left to the next reload.");
+                const string problem = "Rate limited by the server; left to the next reload.";
+                RecordWarmUp(languageKey, 0, problem);
                 _logger.LogWarning("Content warm-up rate limited (429) for application '{Application}', language '{LanguageKey}'. Retry-After was {RetryAfter}; leaving it to the next periodic re-warm.",
                     effectiveApplication, languageKey, retryAfter?.ToString() ?? "absent");
-                return;
+                return problem;
             }
 
             if (!response.IsSuccessStatusCode)
@@ -446,36 +525,22 @@ internal class RemoteContentCallService : IRemoteContentCallService, IDisposable
                 // fetching, and no reason at all (#155). The success line above has always named
                 // them, so a failure naming nothing was the odd one out.
                 var body = await ReadErrorBodyAsync(response, cts.Token);
-                RecordWarmUp(languageKey, 0, $"{(int)response.StatusCode} {response.ReasonPhrase}. {body}".Trim());
+                var problem = $"{(int)response.StatusCode} {response.ReasonPhrase}. {body}".Trim();
+                RecordWarmUp(languageKey, 0, problem);
                 _logger.LogWarning("Content warm-up failed for application '{Application}' in environment '{Environment}', language '{LanguageKey}'. Response was {StatusCode} {ReasonPhrase}. {Body}Falling back to per-key fetching.",
                     effectiveApplication, _environmentName.Name, languageKey, response.StatusCode, response.ReasonPhrase, body);
-                return;
+                return problem;
             }
 
             var result = await response.Content.ReadFromJsonAsync<GetAllContentResponse>(cancellationToken: cts.Token);
-            if (result?.Items == null) return;
+            if (result?.Items == null) return "The server answered without content.";
 
             var ttl = result.ValidTo - DateTime.UtcNow;
-            var kept = 0;
-            foreach (var item in result.Items)
+            var changed = Take(effectiveApplication, languageKey, result.Items, result.ValidTo, result.ResolvedUtc, out var kept);
+            if (result.ResolvedUtc is { } resolvedUtc)
             {
-                var cacheKey = BuildCacheKey(item.Key, languageKey, effectiveApplication);
-                var cached = new CachedContent
-                {
-                    Value = item.Value,
-                    ValidTo = result.ValidTo,
-                    ServedLanguageKey = item.ServedLanguageKey,
-                    FallbackReason = item.FallbackReason,
-                    IsStageFallback = item.IsStageFallback,
-                };
-                _localCache.AddOrUpdate(cacheKey, cached, (_, existing) =>
-                {
-                    if (!ShouldKeepExisting(existing, cached)) return cached;
-                    Interlocked.Increment(ref kept);
-                    return existing;
-                });
-                if (ttl > TimeSpan.Zero) _lastKnownTtl[cacheKey] = ttl;
-                _failureBackoff.Reset(cacheKey);
+                changed.UnionWith(DropMissing(effectiveApplication, languageKey, result.Items, resolvedUtc));
+                _sets[(effectiveApplication, languageKey)] = resolvedUtc;
             }
 
             // Remembered so the periodic re-warm covers this language too, and so its interval can
@@ -488,18 +553,23 @@ internal class RemoteContentCallService : IRemoteContentCallService, IDisposable
 
             _logger.LogInformation("Content warm-up loaded {Count} item(s) in {Elapsed}ms for application '{Application}', language '{LanguageKey}'. ValidTo: {ValidTo}. Kept {Kept} newer cached value(s).",
                 result.Items.Length, sw.ElapsedMilliseconds, effectiveApplication, languageKey, result.ValidTo, kept);
+            _delivery.Received(effectiveApplication, languageKey, changed);
+            return null;
         }
         catch (OperationCanceledException)
         {
-            RecordWarmUp(languageKey, 0, $"Timed out after {_contentOptions.HttpTimeout.TotalSeconds:0.#} s.");
+            var problem = $"Timed out after {_contentOptions.HttpTimeout.TotalSeconds:0.#} s.";
+            RecordWarmUp(languageKey, 0, problem);
             _logger.LogWarning("Content warm-up timed out after {Timeout}ms for application '{Application}' in environment '{Environment}', language '{LanguageKey}'. Falling back to per-key fetching.",
                 _contentOptions.HttpTimeout.TotalMilliseconds, effectiveApplication, _environmentName.Name, languageKey);
+            return problem;
         }
         catch (Exception e)
         {
             RecordWarmUp(languageKey, 0, e.Message);
             _logger.LogError(e, "Content warm-up failed for application '{Application}' in environment '{Environment}', language '{LanguageKey}': {Message} Falling back to per-key fetching.",
                 effectiveApplication, _environmentName.Name, languageKey, e.Message);
+            return e.Message;
         }
     }
 
@@ -553,6 +623,105 @@ internal class RemoteContentCallService : IRemoteContentCallService, IDisposable
         }
     }
 
+    /// <summary>Takes loaded or pushed values into use, and returns the keys whose text is another than before.</summary>
+    private HashSet<string> Take(string application, Guid languageKey, IReadOnlyCollection<ContentItem> items, DateTime validTo, DateTime? resolvedUtc, out int kept)
+    {
+        var ttl = validTo - DateTime.UtcNow;
+        var changed = new HashSet<string>();
+        kept = 0;
+        foreach (var item in items ?? [])
+        {
+            var cacheKey = BuildCacheKey(item.Key, languageKey, application);
+            var incoming = new CachedContent
+            {
+                Value = item.Value,
+                ValidTo = validTo,
+                ServedLanguageKey = item.ServedLanguageKey,
+                FallbackReason = item.FallbackReason,
+                IsStageFallback = item.IsStageFallback,
+                ResolvedUtc = resolvedUtc,
+            };
+
+            lock (_writeLock)
+            {
+                _localCache.TryGetValue(cacheKey, out var existing);
+                if (IsRemovedSince(cacheKey, resolvedUtc) || (existing != null && ShouldKeepExisting(existing, incoming)))
+                {
+                    kept++;
+                }
+                else
+                {
+                    Write(cacheKey, incoming);
+                    if (existing?.Value != incoming.Value) changed.Add(item.Key);
+                }
+            }
+
+            if (ttl > TimeSpan.Zero) _lastKnownTtl[cacheKey] = ttl;
+            _failureBackoff.Reset(cacheKey);
+        }
+
+        return changed;
+    }
+
+    /// <summary>
+    /// Stores the answer of a single-key read and returns the value to use: a value the server read later,
+    /// which arrived while the answer was on its way, goes before it.
+    /// </summary>
+    private CachedContent Store(string cacheKey, CachedContent incoming)
+    {
+        lock (_writeLock)
+        {
+            if (_localCache.TryGetValue(cacheKey, out var existing) && existing.ResolvedUtc > incoming.ResolvedUtc) return existing;
+            if (!IsRemovedSince(cacheKey, incoming.ResolvedUtc)) Write(cacheKey, incoming);
+            return incoming;
+        }
+    }
+
+    private void Write(string cacheKey, CachedContent value)
+    {
+        _localCache[cacheKey] = value;
+        _removed.Remove(cacheKey);
+    }
+
+    private bool IsRemovedSince(string cacheKey, DateTime? resolvedUtc) => _removed.TryGetValue(cacheKey, out var removedUtc) && removedUtc > resolvedUtc;
+
+    /// <summary>Drops a key the server no longer has. Returns whether a value was held for it.</summary>
+    private bool Remove(string cacheKey, DateTime resolvedUtc)
+    {
+        lock (_writeLock)
+        {
+            if (_localCache.TryGetValue(cacheKey, out var existing) && existing.ResolvedUtc > resolvedUtc) return false;
+
+            _removed[cacheKey] = resolvedUtc;
+            return _localCache.TryRemove(cacheKey, out existing) && !existing.IsDefault;
+        }
+    }
+
+    /// <summary>Drops the values of a set that a later bulk load no longer has, and returns their keys.</summary>
+    private IReadOnlyCollection<string> DropMissing(string application, Guid languageKey, IReadOnlyCollection<ContentItem> items, DateTime resolvedUtc)
+    {
+        var present = items.Select(x => x.Key).ToHashSet();
+        return GetCachedEntries(languageKey)
+            .Where(x => x.Application == application && x is { IsDefault: false, Value: not null } && !present.Contains(x.Key))
+            .Select(x => x.Key)
+            .Where(x => _localCache.TryGetValue(BuildCacheKey(x, languageKey, application), out var held) && held.ResolvedUtc != null)
+            .Where(x => Remove(BuildCacheKey(x, languageKey, application), resolvedUtc))
+            .ToArray();
+    }
+
+    /// <summary>Makes the next read of each value in the set ask the server again.</summary>
+    private void Expire(string application, Guid languageKey)
+    {
+        foreach (var entry in GetCachedEntries(languageKey).Where(x => x.Application == application))
+        {
+            var cacheKey = BuildCacheKey(entry.Key, languageKey, application);
+            lock (_writeLock)
+            {
+                if (_localCache.TryGetValue(cacheKey, out var held)) _localCache[cacheKey] = held with { ValidTo = DateTime.MinValue };
+            }
+        }
+    }
+
     /// <summary>
     /// Whether a bulk warm-up result must leave an existing cache entry alone.
     /// </summary>
@@ -567,8 +736,9 @@ internal class RemoteContentCallService : IRemoteContentCallService, IDisposable
     /// the TTL, intermittently, depending on which response happened to land last.
     /// </para>
     /// <para>
-    /// <see cref="CachedContent.ValidTo"/> doubles as a written-at stamp: the TTL is a server
-    /// constant, so a later <c>ValidTo</c> means the entry was written later.
+    /// The value the server read later wins. A server that does not say when it read leaves
+    /// <see cref="CachedContent.ValidTo"/> to double as that stamp: the TTL is a server constant, so a
+    /// later <c>ValidTo</c> means the entry was written later.
     /// </para>
     /// </remarks>
     private static bool ShouldKeepExisting(CachedContent existing, CachedContent incoming)
@@ -577,6 +747,7 @@ internal class RemoteContentCallService : IRemoteContentCallService, IDisposable
         // from FailureCacheDuration rather than a real response — so it can easily outlast a
         // genuine warm-up value. Real content always wins over it, timestamps notwithstanding.
         if (existing.IsDefault) return false;
+        if (existing.ResolvedUtc is { } held && incoming.ResolvedUtc is { } offered) return held > offered;
 
         return existing.ValidTo > incoming.ValidTo;
     }
@@ -715,17 +886,19 @@ internal class RemoteContentCallService : IRemoteContentCallService, IDisposable
                 ServedLanguageKey = result.ServedLanguageKey,
                 FallbackReason = result.FallbackReason,
                 IsStageFallback = result.IsStageFallback,
+                ResolvedUtc = result.ResolvedUtc,
             };
-            _localCache.AddOrUpdate(cacheKey, cached, (_, _) => cached);
+            cached = Store(cacheKey, cached);
 
             LogResolved(key, languageKey, effectiveApplication, sw.ElapsedMilliseconds, ContentSource.Server, stale: false);
-            return Result(result.Value ?? defaultValue, true, ContentSource.Server, false, cached);
+            return Result(cached.Value ?? defaultValue, true, ContentSource.Server, false, cached);
         }
         catch (OperationCanceledException)
         {
             _logger.LogWarning("HTTP request timed out for content '{Key}' after {Timeout}ms. Using default value.",
                 key, _contentOptions.HttpTimeout.TotalMilliseconds);
             CacheFailure(cacheKey, localFallback);
+            if (ArrivedMeanwhile(cacheKey) is { } arrived) return Result(arrived.Value ?? defaultValue, true, ContentSource.Cache, false, arrived);
             LogResolved(key, languageKey, effectiveApplication, sw.ElapsedMilliseconds, ContentSource.Default, stale: true);
             return Result(localFallback, false, ContentSource.Default, true);
         }
@@ -733,6 +906,7 @@ internal class RemoteContentCallService : IRemoteContentCallService, IDisposable
         {
             _logger.LogError(e, "{Message} Using default for content key {Key}.", e.Message, key);
             CacheFailure(cacheKey, localFallback);
+            if (ArrivedMeanwhile(cacheKey) is { } arrived) return Result(arrived.Value ?? defaultValue, true, ContentSource.Cache, false, arrived);
             LogResolved(key, languageKey, effectiveApplication, sw.ElapsedMilliseconds, ContentSource.Default, stale: true);
             return Result(localFallback, false, ContentSource.Default, true);
         }
@@ -805,8 +979,9 @@ internal class RemoteContentCallService : IRemoteContentCallService, IDisposable
                     ServedLanguageKey = result.ServedLanguageKey,
                     FallbackReason = result.FallbackReason,
                     IsStageFallback = result.IsStageFallback,
+                    ResolvedUtc = result.ResolvedUtc,
                 };
-                _localCache.AddOrUpdate(cacheKey, refreshed, (_, _) => refreshed);
+                Store(cacheKey, refreshed);
                 _logger.LogInformation("Background refresh for content '{Key}' completed. ValidTo: {ValidTo}.",
                     key, result.ValidTo);
             }
@@ -941,8 +1116,18 @@ internal class RemoteContentCallService : IRemoteContentCallService, IDisposable
             ValidTo = DateTime.UtcNow.Add(duration),
             IsDefault = true
         };
-        _localCache.AddOrUpdate(cacheKey, failureResponse, (_, _) => failureResponse);
+        lock (_writeLock)
+        {
+            if (ArrivedMeanwhile(cacheKey) == null) _localCache[cacheKey] = failureResponse;
+        }
     }
+
+    /// <summary>
+    /// The value held when it is fresh and from the server. A read only goes to the server when there is no
+    /// such value, so one that is there when the read fails was pushed or loaded in the meantime.
+    /// </summary>
+    private CachedContent ArrivedMeanwhile(string cacheKey) =>
+        _localCache.TryGetValue(cacheKey, out var held) && !held.IsDefault && held.ValidTo > DateTime.UtcNow ? held : null;
 
     /// <summary>
     /// The <c>?ttl=</c> query for the bulk warm-up, or an empty string when no lifetime is requested.

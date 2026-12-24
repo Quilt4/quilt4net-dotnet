@@ -30,4 +30,10 @@ public record GetContentResponse
     /// collapsed into one enum.
     /// </summary>
     public bool IsStageFallback { get; init; }
+
+    /// <summary>
+    /// When the server started reading, by its own clock. Of two answers for the same key the one read
+    /// later is right, whichever arrives first. Null from a server that predates it.
+    /// </summary>
+    public DateTime? ResolvedUtc { get; init; }
 }

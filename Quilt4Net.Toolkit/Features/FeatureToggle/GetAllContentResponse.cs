@@ -12,4 +12,10 @@ public record GetAllContentResponse
 
     /// <summary>Cache expiry shared by every entry in <see cref="Items"/>.</summary>
     public required DateTime ValidTo { get; init; }
+
+    /// <summary>
+    /// When the server started reading, by its own clock. Of two answers for the same key the one read
+    /// later is right, whichever arrives first. Null from a server that predates it.
+    /// </summary>
+    public DateTime? ResolvedUtc { get; init; }
 }
