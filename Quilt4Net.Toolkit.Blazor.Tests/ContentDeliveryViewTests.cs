@@ -67,7 +67,9 @@ public class ContentDeliveryViewTests : BunitContext
 
         var cut = Render<Quilt4NetConnectionView>(x => x.Add(p => p.Checks, []));
 
-        cut.Markup.Should().Contain("Live (SignalR)").And.Contain("nothing loaded yet");
+        cut.Find("strong").TextContent.Should().Be("Content");
+        cut.FindAll(".rz-badge").Select(x => x.TextContent.Trim()).Should().Equal(["Live (SignalR)", "Not loaded"], "how a change arrives comes before what is loaded");
+        cut.Markup.Should().Contain("Nothing is loaded in bulk yet.");
     }
 
     private static ContentDeliveryStatus Status(ContentDelivery delivery, string problem = null) => new() { Delivery = delivery, SinceUtc = DateTime.UtcNow, Problem = problem };
