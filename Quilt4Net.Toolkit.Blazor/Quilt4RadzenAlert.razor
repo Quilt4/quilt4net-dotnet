@@ -1,5 +1,6 @@
 @using Quilt4Net.Toolkit.Features.Content
 @using Quilt4Net.Toolkit.Features.FeatureToggle
+@inherits ContentComponentBase
 @inject IContentService ContentService
 @inject ILanguageStateService LanguageStateService
 
@@ -21,9 +22,8 @@
              AllowClose="@AllowClose"
              Visible="@Visible"
              Style="@Style"
-             Close="@Close">
-    @ChildContent
-</RadzenAlert>
+             Close="@Close"
+             ChildContent="@ChildContent" />
 
 @code {
     /// <summary>Content key resolved for the alert's Text. When the key is missing or the
@@ -62,18 +62,9 @@
     internal string LoadedText { get; private set; }
     internal string LoadedTitle { get; private set; }
 
-    protected override async Task OnInitializedAsync()
-    {
-        LanguageStateService.LanguageChangedEvent += async (_, _) =>
-        {
-            await LoadContentAsync();
-            await InvokeAsync(StateHasChanged);
-        };
+    protected override IEnumerable<string> ContentKeys => [TextKey, TitleKey];
 
-        await LoadContentAsync();
-    }
-
-    private async Task LoadContentAsync()
+    protected override async Task LoadContentAsync()
     {
         LoadedText = await ResolveAsync(TextKey, DefaultText);
         LoadedTitle = await ResolveAsync(TitleKey, DefaultTitle);

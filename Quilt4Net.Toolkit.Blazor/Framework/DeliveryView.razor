@@ -1,0 +1,49 @@
+@implements IDisposable
+
+@* One line that says how changes made on Quilt4Net reach this application, and when some last arrived. *@
+
+<div class="quilt4net-delivery" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+    <RadzenBadge BadgeStyle="@BadgeStyle" Text="@Label" />
+    <span>
+        @Explanation
+        @if (ReceivedUtc is { } received)
+        {
+            <text> Last @What received @PanelFormat.Ago(received).</text>
+        }
+    </span>
+    @if (Problem != null)
+    {
+        <span style="color: var(--rz-warning-dark);">@Problem</span>
+    }
+</div>
+
+@code {
+    private PeriodicTimer _clock;
+
+    /// <summary>How often the time since the last values is written again while nothing else changes.</summary>
+    internal static TimeSpan ClockInterval { get; set; } = TimeSpan.FromSeconds(10);
+
+    [Parameter, EditorRequired] public string Label { get; set; }
+    [Parameter, EditorRequired] public BadgeStyle BadgeStyle { get; set; }
+    [Parameter, EditorRequired] public string Explanation { get; set; }
+
+    /// <summary>What arrives, in the sentence about when it last did.</summary>
+    [Parameter, EditorRequired] public string What { get; set; }
+    [Parameter] public DateTime? ReceivedUtc { get; set; }
+    [Parameter] public string Problem { get; set; }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        _clock = new PeriodicTimer(ClockInterval);
+        _ = RunClockAsync(_clock);
+    }
+
+    public void Dispose() => _clock?.Dispose();
+
+    private async Task RunClockAsync(PeriodicTimer clock)
+    {
+        while (await clock.WaitForNextTickAsync()) await InvokeAsync(StateHasChanged);
+    }
+}

@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using Quilt4Net.Toolkit.Blazor.Features.Configuration;
+using Quilt4Net.Toolkit.Blazor.Framework;
 using Quilt4Net.Toolkit.Features.FeatureToggle;
 using Quilt4Net.Toolkit.Framework;
 using Radzen;
@@ -59,8 +60,8 @@ public class ConfigurationDeliveryViewTests : BunitContext
     [Fact]
     public void The_time_since_the_last_values_goes_on_while_nothing_changes()
     {
-        var interval = ConfigurationDeliveryView.ClockInterval;
-        ConfigurationDeliveryView.ClockInterval = TimeSpan.FromMilliseconds(50);
+        var interval = DeliveryView.ClockInterval;
+        DeliveryView.ClockInterval = TimeSpan.FromMilliseconds(50);
         try
         {
             _delivery.Status = Status(ConfigurationDelivery.Live) with { LastReceivedUtc = DateTime.UtcNow };
@@ -70,7 +71,7 @@ public class ConfigurationDeliveryViewTests : BunitContext
         }
         finally
         {
-            ConfigurationDeliveryView.ClockInterval = interval;
+            DeliveryView.ClockInterval = interval;
         }
     }
 

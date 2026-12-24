@@ -1,5 +1,6 @@
 @using Quilt4Net.Toolkit.Features.Content
 @using Quilt4Net.Toolkit.Features.FeatureToggle
+@inherits ContentComponentBase
 @inject IContentService ContentService
 @inject ILanguageStateService LanguageStateService
 
@@ -40,16 +41,8 @@
 
     internal string LoadedPlaceholder { get; private set; }
 
-    protected override async Task OnInitializedAsync()
-    {
-        LanguageStateService.LanguageChangedEvent += async (_, _) =>
-        {
-            await LoadContentAsync();
-            await InvokeAsync(StateHasChanged);
-        };
-        await LoadContentAsync();
-    }
+    protected override IEnumerable<string> ContentKeys => [PlaceholderKey];
 
-    private async Task LoadContentAsync()
+    protected override async Task LoadContentAsync()
         => LoadedPlaceholder = await PlaceholderResolver.ResolveAsync(ContentService, LanguageStateService, PlaceholderKey, DefaultPlaceholder);
 }

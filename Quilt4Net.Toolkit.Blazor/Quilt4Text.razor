@@ -1,6 +1,7 @@
 ﻿@using Microsoft.AspNetCore.Components.Web
 @using Quilt4Net.Toolkit.Features.Content
 @using Quilt4Net.Toolkit.Features.FeatureToggle
+@inherits ContentComponentBase
 @inject IContentService ContentService
 @inject IEditContentService EditContentService
 @inject IContentSourceService ContentSourceService
@@ -71,13 +72,10 @@
         return attributes;
     }
 
-    protected override async Task OnInitializedAsync()
+    protected override void OnInitialized()
     {
-        LanguageStateService.LanguageChangedEvent += async (_, e) =>
-        {
-            await LoadContentAsync();
-            await InvokeAsync(StateHasChanged);
-        };
+        base.OnInitialized();
+
         EditContentService.EditModeEvent += (s, e) =>
         {
             _edit = e.Enabled ? EditStyle : null;
@@ -93,11 +91,11 @@
             await InvokeAsync(StateHasChanged);
         };
         _showSource = ContentSourceService.Enabled;
-
-        await LoadContentAsync();
     }
 
-    private async Task LoadContentAsync()
+    protected override IEnumerable<string> ContentKeys => [Key];
+
+    protected override async Task LoadContentAsync()
     {
         // Backward compatible: with no per-language Defaults, pass Default through unchanged. When
         // Defaults is supplied, resolve the authoritative default for the active culture (#135).

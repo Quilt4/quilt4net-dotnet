@@ -25,7 +25,9 @@ namespace Quilt4Net.Toolkit.Blazor;
 /// </remarks>
 public class Quilt4RadzenDataGridColumn<TItem> : RadzenDataGridColumn<TItem>, IDisposable
 {
-    private EventHandler<LanguageChangedEventArgs> _languageChanged;
+    private ContentFollower _follower;
+
+    [Inject] private IServiceProvider ServiceProvider { get; set; }
 
     [Inject] private IContentService ContentService { get; set; }
 
@@ -58,12 +60,7 @@ public class Quilt4RadzenDataGridColumn<TItem> : RadzenDataGridColumn<TItem>, ID
         // Held in a field so it can be detached again. The wrapper subscribed with an anonymous lambda and
         // never unsubscribed; as a column this instance lives for as long as the grid does, so the leak
         // would now outlast every re-render.
-        _languageChanged = async (_, _) =>
-        {
-            await LoadContentAsync();
-            await InvokeAsync(StateHasChanged);
-        };
-        LanguageStateService.LanguageChangedEvent += _languageChanged;
+        _follower = new ContentFollower(ServiceProvider, () => [TitleKey], () => _ = InvokeAsync(ReadAgainAsync));
 
         await LoadContentAsync();
     }
@@ -81,14 +78,17 @@ public class Quilt4RadzenDataGridColumn<TItem> : RadzenDataGridColumn<TItem>, ID
     // Radzen's Dispose is public but not virtual, so it cannot be overridden. Re-implementing IDisposable
     // explicitly re-maps the interface for this type, and the renderer disposes a component through
     // `IDisposable` — so this runs, then hands off to Radzen's own de-registration.
+    private async Task ReadAgainAsync()
+    {
+        await LoadContentAsync();
+
+        // The grid draws the title. An event callback renders its receiver, without loading the data again.
+        if (Grid != null) await EventCallback.Factory.Create(Grid, () => { }).InvokeAsync();
+    }
+
     void IDisposable.Dispose()
     {
-        if (_languageChanged != null)
-        {
-            LanguageStateService.LanguageChangedEvent -= _languageChanged;
-            _languageChanged = null;
-        }
-
+        _follower?.Dispose();
         base.Dispose();
     }
 }
