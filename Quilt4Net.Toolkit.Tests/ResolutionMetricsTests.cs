@@ -129,6 +129,7 @@ public class ResolutionMetricsTests
                 {
                     o.Quilt4NetAddress = baseAddress;
                     o.ApiKey = "test-key";
+                    o.MaterializationWait = TimeSpan.Zero;
                     o.WarmUpEnabled = false;
                     configure(o);
                 });
@@ -157,11 +158,7 @@ public class ResolutionMetricsTests
 
     private static HttpListener StartListener(out string prefix, out RawResponseMode mode)
     {
-        var port = GetFreePort();
-        prefix = $"http://127.0.0.1:{port}/";
-        var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        var listener = TestListener.Start(out prefix);
 
         var state = new RawResponseMode();
         mode = state;
@@ -196,15 +193,6 @@ public class ResolutionMetricsTests
         });
 
         return listener;
-    }
-
-    private static int GetFreePort()
-    {
-        using var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
     }
 
     private sealed class RawResponseMode

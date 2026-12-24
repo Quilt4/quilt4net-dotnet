@@ -16,11 +16,7 @@ public class RemoteApplicationInsightsConfigurationProviderTests
     [Fact]
     public async Task GetAllAsync_Returns_Configurations_When_Server_Returns_200()
     {
-        var port = GetFreePort();
-        var prefix = $"http://127.0.0.1:{port}/";
-        using var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        using var listener = TestListener.Start(out var prefix);
 
         var listenerTask = Task.Run(async () =>
         {
@@ -69,11 +65,7 @@ public class RemoteApplicationInsightsConfigurationProviderTests
     [Fact]
     public async Task GetAllAsync_Returns_Empty_When_Server_Returns_401()
     {
-        var port = GetFreePort();
-        var prefix = $"http://127.0.0.1:{port}/";
-        using var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        using var listener = TestListener.Start(out var prefix);
 
         var listenerTask = Task.Run(async () =>
         {
@@ -109,7 +101,7 @@ public class RemoteApplicationInsightsConfigurationProviderTests
     [Fact]
     public async Task GetAllAsync_Returns_Empty_When_Server_Unreachable()
     {
-        var port = GetFreePort();
+        var port = TestListener.UnusedPort();
         var host = Host.CreateDefaultBuilder()
             .ConfigureServices(services =>
             {
@@ -131,11 +123,7 @@ public class RemoteApplicationInsightsConfigurationProviderTests
     [Fact]
     public async Task GetAllAsync_Caches_Within_Ttl()
     {
-        var port = GetFreePort();
-        var prefix = $"http://127.0.0.1:{port}/";
-        using var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        using var listener = TestListener.Start(out var prefix);
 
         var hits = 0;
         var listenerTask = Task.Run(async () =>
@@ -200,14 +188,5 @@ public class RemoteApplicationInsightsConfigurationProviderTests
         host.Services.GetService<IApplicationInsightsConfigurationProvider>().Should().NotBeNull();
         host.Services.GetService<IApplicationInsightsService>().Should().NotBeNull();
         host.Services.GetService<IVersionMatrixService>().Should().NotBeNull();
-    }
-
-    private static int GetFreePort()
-    {
-        using var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
     }
 }

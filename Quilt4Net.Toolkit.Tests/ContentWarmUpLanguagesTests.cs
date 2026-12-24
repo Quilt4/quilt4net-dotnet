@@ -75,11 +75,7 @@ public class ContentWarmUpLanguagesTests
 
     private static HttpListener StartListener(out string prefix, out ConcurrentBag<Guid> warmedLanguages, out ConcurrentBag<string> languageCalls)
     {
-        var port = GetFreePort();
-        prefix = $"http://127.0.0.1:{port}/";
-        var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        var listener = TestListener.Start(out prefix);
 
         var warmed = new ConcurrentBag<Guid>();
         var langCalls = new ConcurrentBag<string>();
@@ -134,15 +130,6 @@ public class ContentWarmUpLanguagesTests
         });
 
         return listener;
-    }
-
-    private static int GetFreePort()
-    {
-        using var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
     }
 
     private sealed class RecordingLoggerProvider : ILoggerProvider

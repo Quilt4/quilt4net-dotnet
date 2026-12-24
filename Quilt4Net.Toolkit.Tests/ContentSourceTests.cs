@@ -120,7 +120,7 @@ public class ContentSourceTests
     [Fact]
     public async Task Key_language_makes_no_http_call()
     {
-        var service = BuildContentService($"http://127.0.0.1:{GetFreePort()}/");
+        var service = BuildContentService($"http://127.0.0.1:{TestListener.UnusedPort()}/");
 
         var result = await service.GetContentResultAsync("Some.Key", "the-default", Language.KeyLanguageKey, ContentFormat.String, application: "App");
 
@@ -153,6 +153,7 @@ public class ContentSourceTests
                 {
                     o.Quilt4NetAddress = baseAddress;
                     o.ApiKey = "test-key";
+                    o.MaterializationWait = TimeSpan.Zero;
                     o.SlowLogThreshold = TimeSpan.Zero;
                     // Keep the negative-cache entry fresh for the duration of a test so the second
                     // read takes the cache branch rather than re-fetching.
@@ -168,11 +169,7 @@ public class ContentSourceTests
 
     private static HttpListener StartListener(out string prefix, bool found)
     {
-        var port = GetFreePort();
-        prefix = $"http://127.0.0.1:{port}/";
-        var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        var listener = TestListener.Start(out prefix);
 
         _ = Task.Run(async () =>
         {
@@ -209,14 +206,5 @@ public class ContentSourceTests
         });
 
         return listener;
-    }
-
-    private static int GetFreePort()
-    {
-        using var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
     }
 }

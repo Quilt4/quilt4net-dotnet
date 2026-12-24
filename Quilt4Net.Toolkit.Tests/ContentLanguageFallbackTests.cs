@@ -121,7 +121,7 @@ public class ContentLanguageFallbackTests
                     o.Application = App;
                     o.WarmUpEnabled = false;
                     o.HttpTimeout = TimeSpan.FromSeconds(10);
-                    if (wait.HasValue) o.MaterializationWait = wait.Value;
+                    o.MaterializationWait = wait ?? TimeSpan.Zero;
                 });
             })
             .Build();
@@ -136,11 +136,7 @@ public class ContentLanguageFallbackTests
 
     private static HttpListener StartListener(out string prefix, int singleKeyStatus = 200, TimeSpan? singleKeyDelay = null)
     {
-        var port = GetFreePort();
-        prefix = $"http://127.0.0.1:{port}/";
-        var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        var listener = TestListener.Start(out prefix);
 
         _ = Task.Run(async () =>
         {
@@ -196,14 +192,5 @@ public class ContentLanguageFallbackTests
         });
 
         return listener;
-    }
-
-    private static int GetFreePort()
-    {
-        using var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
     }
 }

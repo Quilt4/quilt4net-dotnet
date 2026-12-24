@@ -92,6 +92,7 @@ public class ContentNotFoundLoggingTests
                 {
                     o.Quilt4NetAddress = baseAddress;
                     o.ApiKey = "test-key";
+                    o.MaterializationWait = TimeSpan.Zero;
                 });
                 services.AddLogging(b =>
                 {
@@ -107,11 +108,7 @@ public class ContentNotFoundLoggingTests
 
     private static HttpListener StartListener(out string prefix, out Func<int> requestCount, HttpStatusCode status)
     {
-        var port = GetFreePort();
-        prefix = $"http://127.0.0.1:{port}/";
-        var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        var listener = TestListener.Start(out prefix);
 
         var hits = 0;
         requestCount = () => Volatile.Read(ref hits);
@@ -140,15 +137,6 @@ public class ContentNotFoundLoggingTests
         });
 
         return listener;
-    }
-
-    private static int GetFreePort()
-    {
-        using var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
     }
 
     private sealed class RecordingLoggerProvider : ILoggerProvider
