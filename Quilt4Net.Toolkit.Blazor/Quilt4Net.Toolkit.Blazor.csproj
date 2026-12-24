@@ -30,7 +30,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Authentication.WebAssembly.Msal" Version="10.0.16" />
     <PackageReference Include="Microsoft.Identity.Client" Version="4.94.0" />
-    <PackageReference Include="Tharga.Blazor" Version="2.5.1" />
+    <PackageReference Include="Blazored.LocalStorage" Version="4.5.0" />
+    <PackageReference Include="Tharga.Blazor" Version="3.0.0" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Quilt4Net.Toolkit\Quilt4Net.Toolkit.csproj" />
