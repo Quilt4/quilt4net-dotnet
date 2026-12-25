@@ -6,7 +6,7 @@
     <Authors>Thargelion AB</Authors>
     <Company>Thargelion AB</Company>
     <Product>Quilt4Net Toolkit Live</Product>
-    <Description>Live feature toggles and remote configuration for ASP.NET Core hosts: Quilt4Net pushes every change over SignalR, with polling as the fallback.</Description>
+    <Description>Live feature toggles, remote configuration and content for ASP.NET Core hosts: Quilt4Net pushes every change over SignalR, with loading over HTTP as the fallback.</Description>
     <PackageIconUrl>https://thargelion.net/assets/product-quilt4net.png</PackageIconUrl>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <GenerateDocumentationFile>True</GenerateDocumentationFile>
@@ -41,7 +41,7 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-    <PackageReference Include="Tharga.Communication" Version="1.4.1" />
+    <PackageReference Include="Tharga.Communication" Version="1.4.3" />
   </ItemGroup>
 
   <ItemGroup>

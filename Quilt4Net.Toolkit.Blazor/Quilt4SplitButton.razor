@@ -1,4 +1,5 @@
 @using Quilt4Net.Toolkit.Features.Content
+@inherits ContentComponentBase
 @inject IContentService ContentService
 @inject ILanguageStateService LanguageStateService
 
@@ -77,20 +78,9 @@
     [Parameter]
     public Func<string, Task> ItemClick { get; set; }
 
-    protected override async Task OnInitializedAsync()
-    {
-        LanguageStateService.LanguageChangedEvent += async (_, _) =>
-        {
-            await LoadContentAsync();
-            await InvokeAsync(StateHasChanged);
-        };
+    protected override IEnumerable<string> ContentKeys => [TextKey, BusyTextKey, ..(Items ?? []).Select(x => x.TextKey)];
 
-        await LoadContentAsync();
-
-        await base.OnInitializedAsync();
-    }
-
-    private async Task LoadContentAsync()
+    protected override async Task LoadContentAsync()
     {
         _text = await PlaceholderResolver.ResolveAsync(ContentService, LanguageStateService, TextKey, DefaultText, Translations);
         _busyText = await PlaceholderResolver.ResolveAsync(ContentService, LanguageStateService, BusyTextKey, DefaultBusyText);

@@ -15,11 +15,7 @@ public class FeatureToggleTests
     public async Task GetToggleAsync_Returns_Fallback_When_Server_Returns_401()
     {
         // Arrange — start a local HTTP listener that always returns 401
-        var port = GetFreePort();
-        var prefix = $"http://127.0.0.1:{port}/";
-        using var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        using var listener = TestListener.Start(out var prefix);
 
         var listenerTask = Task.Run(async () =>
         {
@@ -58,7 +54,7 @@ public class FeatureToggleTests
     public async Task GetToggleAsync_Returns_Fallback_When_Server_Unreachable()
     {
         // Arrange — point at an address where nothing is listening
-        var port = GetFreePort();
+        var port = TestListener.UnusedPort();
         var host = Host.CreateDefaultBuilder()
             .ConfigureServices(services =>
             {
@@ -82,11 +78,7 @@ public class FeatureToggleTests
     public async Task GetToggleAsync_Returns_Fallback_When_Server_Returns_500()
     {
         // Arrange — start a local HTTP listener that returns 500
-        var port = GetFreePort();
-        var prefix = $"http://127.0.0.1:{port}/";
-        using var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        using var listener = TestListener.Start(out var prefix);
 
         var listenerTask = Task.Run(async () =>
         {
@@ -127,11 +119,7 @@ public class FeatureToggleTests
         // Arrange — local listener that counts requests and returns the request's
         // base64-encoded complex key in the body so we can verify the second call
         // actually hit the server (different application = different cache entry).
-        var port = GetFreePort();
-        var prefix = $"http://127.0.0.1:{port}/";
-        using var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        using var listener = TestListener.Start(out var prefix);
 
         var hits = 0;
         var receivedApplications = new System.Collections.Concurrent.ConcurrentBag<string>();
@@ -205,15 +193,6 @@ public class FeatureToggleTests
         }
     }
 
-    private static int GetFreePort()
-    {
-        using var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
-    }
-
     [Fact]
     public async Task GetToggleAsync_Logs_Resolution_Result_At_Debug_Not_Information()
     {
@@ -222,11 +201,7 @@ public class FeatureToggleTests
         // per app at Eplicta, ~99% Cache hits). They must log at Debug now so Application Insights
         // (default Information threshold) doesn't ingest them. Errors / warnings / background-
         // refresh value-change lines stay at their original levels.
-        var port = GetFreePort();
-        var prefix = $"http://127.0.0.1:{port}/";
-        using var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        using var listener = TestListener.Start(out var prefix);
 
         var listenerTask = Task.Run(async () =>
         {

@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.SignalR.Client;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -21,7 +20,7 @@ internal sealed class LiveConfigurationService : BackgroundService
 {
     private const double PollSpread = 0.2;
 
-    private readonly IClientCommunication _client;
+    private readonly SubscriptionSender<ConfigurationSubscription> _subscription;
     private readonly ISignalRHostedService _connection;
     private readonly IConfigurationStore _store;
     private readonly ConfigurationDeliveryService _delivery;
@@ -32,15 +31,15 @@ internal sealed class LiveConfigurationService : BackgroundService
     private volatile bool _stopping;
 
     public LiveConfigurationService(
-        [FromKeyedServices(LiveConfigurationRegistration.ClientName)] IClientCommunication client,
-        [FromKeyedServices(LiveConfigurationRegistration.ClientName)] ISignalRHostedService connection,
+        IClientCommunication client,
+        ISignalRHostedService connection,
         IConfigurationStore store,
         ConfigurationDeliveryService delivery,
         IOptions<LiveConfigurationOptions> options,
         IOptions<RemoteConfigurationOptions> remoteOptions,
         ILogger<LiveConfigurationService> logger)
     {
-        _client = client;
+        _subscription = new SubscriptionSender<ConfigurationSubscription>(() => store.Subscription, client.PostAsync);
         _connection = connection;
         _store = store;
         _delivery = delivery;
@@ -139,7 +138,7 @@ internal sealed class LiveConfigurationService : BackgroundService
 
         try
         {
-            await _client.PostAsync(_store.Subscription);
+            await _subscription.SendAsync();
         }
         catch (Exception e)
         {

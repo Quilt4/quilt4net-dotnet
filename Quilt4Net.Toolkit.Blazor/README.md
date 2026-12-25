@@ -41,7 +41,7 @@ Two shapes ship in this package, with the same purpose — render text managed v
 
 Every component below:
 
-- Subscribes to `ILanguageStateService.LanguageChangedEvent` so the resolved text re-renders live on language switch.
+- Renders again on a language switch, and when its text is changed on Quilt4Net and the change has reached the application. With [Quilt4Net.Toolkit.Live](https://github.com/Quilt4/Quilt4Net.Toolkit/tree/master/Quilt4Net.Toolkit.Live) that takes seconds.
 - Falls back to the supplied default on miss / empty value / lookup failure — never throws.
 - Uses the same convention: `{Property}Key` for the content key and `Default{Property}` for the fallback.
 - Treats that default as **seed data**: it materializes the key on first read and is ignored on every read after. Read the next section before relying on it.
@@ -887,8 +887,8 @@ content and send notifications, so put its page behind the application's own rol
 also a component of its own, for an application that wants only some of them.
 
 The **live link** says how changes made on Quilt4Net reach the application. Content is loaded in bulk
-per language over HTTP and reloads when its lifetime runs out. Configuration is pushed over SignalR when the
-application uses [Quilt4Net.Toolkit.Live](https://github.com/Quilt4/Quilt4Net.Toolkit/tree/master/Quilt4Net.Toolkit.Live), and is otherwise read when first used and kept for its lifetime.
+per language over HTTP and reloads before its lifetime runs out. Configuration is read when first used and kept for its lifetime.
+With [Quilt4Net.Toolkit.Live](https://github.com/Quilt4/Quilt4Net.Toolkit/tree/master/Quilt4Net.Toolkit.Live) changes to both are pushed over SignalR. Use `ContentDeliveryView` to show the status for content on a page of your own.
 
 ## Issue roadmap
 

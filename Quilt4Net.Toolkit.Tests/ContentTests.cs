@@ -88,11 +88,7 @@ public class ContentTests
 
     private static HttpListener StartListener(out string prefix, out List<string> capturedApplications)
     {
-        var port = GetFreePort();
-        prefix = $"http://127.0.0.1:{port}/";
-        var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        var listener = TestListener.Start(out prefix);
 
         var captured = new List<string>();
         var captureLock = new object();
@@ -144,14 +140,5 @@ public class ContentTests
         });
 
         return listener;
-    }
-
-    private static int GetFreePort()
-    {
-        using var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
     }
 }

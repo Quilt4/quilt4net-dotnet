@@ -1,0 +1,55 @@
+@using Microsoft.Extensions.DependencyInjection
+@using Quilt4Net.Toolkit.Blazor.Framework
+@using Quilt4Net.Toolkit.Features.Content
+@implements IDisposable
+@inject IServiceProvider ServiceProvider
+
+@* How a content change made on Quilt4Net reaches this application: pushed over SignalR, or loaded now and then. *@
+
+@if (_delivery?.Status is { } status)
+{
+    <DeliveryView Label="@Label(status)" BadgeStyle="@Style(status)" Explanation="@Explanation(status)" What="content" ReceivedUtc="@status.LastReceivedUtc" Problem="@status.Problem" />
+}
+
+@code {
+    private IContentDeliveryService _delivery;
+
+    protected override void OnInitialized()
+    {
+        _delivery = ServiceProvider.GetService<IContentDeliveryService>();
+        if (_delivery != null) _delivery.StatusChanged += OnStatusChanged;
+    }
+
+    public void Dispose()
+    {
+        if (_delivery != null) _delivery.StatusChanged -= OnStatusChanged;
+    }
+
+    private void OnStatusChanged(object sender, EventArgs e) => _ = InvokeAsync(StateHasChanged);
+
+    private static string Label(ContentDeliveryStatus status) => status.Delivery switch
+    {
+        ContentDelivery.Live => "Live (SignalR)",
+        ContentDelivery.Connecting => "Connecting",
+        ContentDelivery.NoApiKey => "No API key",
+        _ => "Periodic"
+    };
+
+    private static BadgeStyle Style(ContentDeliveryStatus status) => status switch
+    {
+        { Delivery: ContentDelivery.Live } => BadgeStyle.Success,
+        { Delivery: ContentDelivery.Connecting } => BadgeStyle.Info,
+        { Delivery: ContentDelivery.NoApiKey } => BadgeStyle.Danger,
+        { Problem: not null } => BadgeStyle.Warning,
+        _ => BadgeStyle.Light
+    };
+
+    private static string Explanation(ContentDeliveryStatus status) => status switch
+    {
+        { Delivery: ContentDelivery.Live } => "A change shows in this application within seconds.",
+        { Delivery: ContentDelivery.Connecting } => "Opening the SignalR connection to Quilt4Net.",
+        { Delivery: ContentDelivery.NoApiKey } => "This application does not reach Quilt4Net, so it shows its own default for every text.",
+        { Problem: not null } => "Content is loaded again before its lifetime runs out.",
+        _ => "Content is loaded again before its lifetime runs out. Live updates over SignalR are not set up in this application."
+    };
+}

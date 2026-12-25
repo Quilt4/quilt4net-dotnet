@@ -93,15 +93,16 @@
                 var languages = _content.GetCacheStatus();
                 var failed = languages.Where(x => x.LastWarmUp is { Succeeded: false }).ToArray();
                 <div>
+                    <strong>Content</strong>
+                    <Quilt4Net.Toolkit.Blazor.Features.Content.ContentDeliveryView />
                     <RadzenBadge BadgeStyle="@(failed.Length > 0 ? BadgeStyle.Warning : languages.Count > 0 ? BadgeStyle.Success : BadgeStyle.Base)" Text="@(failed.Length > 0 ? "Failing" : languages.Count > 0 ? "Loaded" : "Not loaded")" />
-                    <strong style="margin-left: 6px;">Content</strong> - loaded in bulk per language over HTTP:
                     @if (languages.Count == 0)
                     {
-                        <span> nothing loaded yet.</span>
+                        <span style="margin-left: 6px;">Nothing is loaded in bulk yet.</span>
                     }
                     else
                     {
-                        <span> @languages.Count language@(languages.Count == 1 ? "" : "s"), @languages.Sum(x => x.Count) values, next reload @PanelFormat.In(languages.Where(x => x.FreshUntil != null).Min(x => x.FreshUntil)).</span>
+                        <span style="margin-left: 6px;">In bulk per language: @languages.Count language@(languages.Count == 1 ? "" : "s"), @languages.Sum(x => x.Count) values, next reload @PanelFormat.In(languages.Where(x => x.FreshUntil != null).Min(x => x.FreshUntil)).</span>
                     }
                     @foreach (var language in failed)
                     {

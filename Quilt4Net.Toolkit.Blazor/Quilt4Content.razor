@@ -3,6 +3,7 @@
 @using Microsoft.JSInterop
 @using Quilt4Net.Toolkit.Features.Content
 @using Quilt4Net.Toolkit.Features.FeatureToggle
+@inherits ContentComponentBase
 @inject IJSRuntime JsRuntime
 @inject IContentService ContentService
 @inject IEditContentService EditContentService
@@ -47,13 +48,10 @@
     [Parameter]
     public RenderFragment ChildContent { get; set; }
 
-    protected override async Task OnInitializedAsync()
+    protected override void OnInitialized()
     {
-        LanguageStateService.LanguageChangedEvent += async (_, _) =>
-        {
-            await LoadContentAsync();
-            await InvokeAsync(StateHasChanged);
-        };
+        base.OnInitialized();
+
         EditContentService.EditModeEvent += (_, e) =>
         {
             _edit = e.Enabled ? EditStyle : "cursor: text;";
@@ -67,11 +65,11 @@
             await InvokeAsync(StateHasChanged);
         };
         _showSource = ContentSourceService.Enabled;
-
-        await LoadContentAsync();
     }
 
-    private async Task LoadContentAsync()
+    protected override IEnumerable<string> ContentKeys => [Key];
+
+    protected override async Task LoadContentAsync()
     {
         //NOTE: Provide empty string as default here, because default needs to be loaded after render. (null would give an answer that we do not want.)
         _response = await ContentService.GetContentResultAsync(Key, "", LanguageStateService.Selected?.Key ?? Guid.Empty, null);

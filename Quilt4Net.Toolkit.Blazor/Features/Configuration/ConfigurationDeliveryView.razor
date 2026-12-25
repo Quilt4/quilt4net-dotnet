@@ -8,28 +8,11 @@
 
 @if (_delivery?.Status is { } status)
 {
-    <div class="quilt4net-delivery" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
-        <RadzenBadge BadgeStyle="@Style(status)" Text="@Label(status)" />
-        <span>
-            @Explanation(status)
-            @if (status.LastReceivedUtc is { } received)
-            {
-                <text> Last values received @PanelFormat.Ago(received).</text>
-            }
-        </span>
-        @if (status.Problem != null)
-        {
-            <span style="color: var(--rz-warning-dark);">@status.Problem</span>
-        }
-    </div>
+    <DeliveryView Label="@Label(status)" BadgeStyle="@Style(status)" Explanation="@Explanation(status)" What="values" ReceivedUtc="@status.LastReceivedUtc" Problem="@status.Problem" />
 }
 
 @code {
     private IConfigurationDeliveryService _delivery;
-    private PeriodicTimer _clock;
-
-    /// <summary>How often the time since the last values is written again while nothing else changes.</summary>
-    internal static TimeSpan ClockInterval { get; set; } = TimeSpan.FromSeconds(10);
 
     protected override void OnInitialized()
     {
@@ -37,23 +20,9 @@
         if (_delivery != null) _delivery.StatusChanged += OnStatusChanged;
     }
 
-    protected override void OnAfterRender(bool firstRender)
-    {
-        if (!firstRender || _delivery == null) return;
-
-        _clock = new PeriodicTimer(ClockInterval);
-        _ = RunClockAsync(_clock);
-    }
-
     public void Dispose()
     {
         if (_delivery != null) _delivery.StatusChanged -= OnStatusChanged;
-        _clock?.Dispose();
-    }
-
-    private async Task RunClockAsync(PeriodicTimer clock)
-    {
-        while (await clock.WaitForNextTickAsync()) await InvokeAsync(StateHasChanged);
     }
 
     private void OnStatusChanged(object sender, EventArgs e) => _ = InvokeAsync(StateHasChanged);

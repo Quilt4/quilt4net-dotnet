@@ -20,11 +20,7 @@ public class AtlasFirewallClientTests
     [Fact]
     public async Task OpenAsync_sends_key_group_ip_and_parses_outcome()
     {
-        var port = GetFreePort();
-        var prefix = $"http://127.0.0.1:{port}/";
-        using var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        using var listener = TestListener.Start(out var prefix);
 
         string capturedKey = null, capturedPath = null, capturedBody = null;
         _ = Task.Run(async () =>
@@ -72,11 +68,7 @@ public class AtlasFirewallClientTests
     [Fact]
     public async Task ReportUsedAsync_works_with_a_usage_only_key()
     {
-        var port = GetFreePort();
-        var prefix = $"http://127.0.0.1:{port}/";
-        using var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        using var listener = TestListener.Start(out var prefix);
 
         string capturedPath = null;
         _ = Task.Run(async () =>
@@ -108,11 +100,7 @@ public class AtlasFirewallClientTests
     [Fact]
     public async Task Firewall_call_throws_AtlasFirewallAuthorizationException_on_403()
     {
-        var port = GetFreePort();
-        var prefix = $"http://127.0.0.1:{port}/";
-        using var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        using var listener = TestListener.Start(out var prefix);
 
         _ = Task.Run(async () =>
         {
@@ -147,13 +135,4 @@ public class AtlasFirewallClientTests
             }))
             .Build()
             .Services.GetRequiredService<IAtlasFirewallClientFactory>();
-
-    private static int GetFreePort()
-    {
-        using var l = new TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
-    }
 }

@@ -60,6 +60,7 @@ public class StaleWhileRevalidateTests
                 {
                     o.Quilt4NetAddress = baseAddress;
                     o.ApiKey = "test-key";
+                    o.MaterializationWait = TimeSpan.Zero;
                     o.StaleWhileRevalidate = staleWhileRevalidate;
                 });
             })
@@ -72,11 +73,7 @@ public class StaleWhileRevalidateTests
     // refresh is always needed and each server hit is distinguishable. hits() reports the count.
     private static HttpListener StartCountingListener(out string prefix, out Func<int> hits)
     {
-        var port = GetFreePort();
-        prefix = $"http://127.0.0.1:{port}/";
-        var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        var listener = TestListener.Start(out prefix);
 
         var count = 0;
         var gate = new object();
@@ -113,14 +110,5 @@ public class StaleWhileRevalidateTests
         });
 
         return listener;
-    }
-
-    private static int GetFreePort()
-    {
-        using var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
     }
 }

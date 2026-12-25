@@ -1,5 +1,6 @@
 ﻿@using Quilt4Net.Toolkit.Features.Content
 @using Quilt4Net.Toolkit.Features.FeatureToggle
+@inherits ContentComponentBase
 @inject ILanguageStateService LanguageStateService
 @inject IContentService ContentService
 
@@ -95,20 +96,9 @@
     [Parameter]
     public IReadOnlyDictionary<string, string> TooltipTranslations { get; set; }
 
-    protected override async Task OnInitializedAsync()
-    {
-        LanguageStateService.LanguageChangedEvent += async (_, e) =>
-        {
-            await LoadContentAsync();
-            await InvokeAsync(StateHasChanged);
-        };
+    protected override IEnumerable<string> ContentKeys => [TextKey, BusyTextKey, TooltipKey];
 
-        await LoadContentAsync();
-
-        await base.OnInitializedAsync();
-    }
-
-    private async Task LoadContentAsync()
+    protected override async Task LoadContentAsync()
     {
         _text = (await ContentService.GetContentAsync(TextKey, DefaultText, LanguageStateService.Selected.Key, ContentFormat.String, application: null, translations: Translations)).Value;
         _busyText = await PlaceholderResolver.ResolveAsync(ContentService, LanguageStateService, BusyTextKey, DefaultBusyText, BusyTextTranslations);

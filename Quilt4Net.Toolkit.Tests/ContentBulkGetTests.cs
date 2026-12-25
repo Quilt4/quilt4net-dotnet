@@ -178,7 +178,7 @@ public class ContentBulkGetTests
                     o.ApiKey = "test-key";
                     o.WarmUpEnabled = false;             // the tests warm explicitly, so counts stay readable
                     o.HttpTimeout = TimeSpan.FromSeconds(10);
-                    if (wait.HasValue) o.MaterializationWait = wait.Value;
+                    o.MaterializationWait = wait ?? TimeSpan.Zero;
                 });
             })
             .Build();
@@ -196,11 +196,7 @@ public class ContentBulkGetTests
     private static HttpListener StartListener(out string prefix, out ListenerState state,
         (string Key, string Value)[] bulkItems, int singleKeyStatus = 200, TimeSpan? singleKeyDelay = null)
     {
-        var port = GetFreePort();
-        prefix = $"http://127.0.0.1:{port}/";
-        var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        var listener = TestListener.Start(out prefix);
 
         var s = new ListenerState();
         state = s;
@@ -263,14 +259,5 @@ public class ContentBulkGetTests
         });
 
         return listener;
-    }
-
-    private static int GetFreePort()
-    {
-        using var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
     }
 }

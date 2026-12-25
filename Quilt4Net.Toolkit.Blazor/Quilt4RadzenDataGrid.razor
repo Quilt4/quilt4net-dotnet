@@ -1,5 +1,6 @@
 @using Quilt4Net.Toolkit.Features.Content
 @using Quilt4Net.Toolkit.Features.FeatureToggle
+@inherits ContentComponentBase
 @inject IContentService ContentService
 @inject ILanguageStateService LanguageStateService
 @typeparam TItem
@@ -29,14 +30,9 @@
                 ShowPagingSummary="@ShowPagingSummary"
                 PagingSummaryFormat="@PagingSummaryFormat"
                 Visible="@Visible"
-                Style="@Style">
-    <Columns>
-        @Columns
-    </Columns>
-    <EmptyTemplate>
-        @EmptyTemplate
-    </EmptyTemplate>
-</RadzenDataGrid>
+                Style="@Style"
+                Columns="@Columns"
+                EmptyTemplate="@EmptyTemplate" />
 
 @code {
     /// <summary>Content key resolved for the grid's empty-state text. When the key is missing
@@ -74,16 +70,8 @@
 
     internal string LoadedEmptyText { get; private set; }
 
-    protected override async Task OnInitializedAsync()
-    {
-        LanguageStateService.LanguageChangedEvent += async (_, _) =>
-        {
-            await LoadContentAsync();
-            await InvokeAsync(StateHasChanged);
-        };
-        await LoadContentAsync();
-    }
+    protected override IEnumerable<string> ContentKeys => [EmptyTextKey];
 
-    private async Task LoadContentAsync()
+    protected override async Task LoadContentAsync()
         => LoadedEmptyText = await PlaceholderResolver.ResolveAsync(ContentService, LanguageStateService, EmptyTextKey, DefaultEmptyText);
 }

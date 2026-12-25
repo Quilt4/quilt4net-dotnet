@@ -303,6 +303,12 @@ if (result.Source == ContentSource.Default)
 > stale hit and a fresh fetch alike, and `false` for a missing API key, a 404, a timeout and an
 > error alike. Use `Source` when the distinction matters.
 
+#### When a change shows
+
+Content is loaded in bulk for each language and loaded again before its lifetime runs out, so a change made on Quilt4Net shows after a few minutes. An ASP.NET Core host can have changes pushed over SignalR instead, so they show within seconds: add [Quilt4Net.Toolkit.Live](https://github.com/Quilt4/Quilt4Net.Toolkit/tree/master/Quilt4Net.Toolkit.Live).
+
+Inject `IContentDeliveryService` to see which applies (`Status`), or to be told which keys changed (`ContentChanged`).
+
 ### ContentOptions
 
 | Property | Default | Description |

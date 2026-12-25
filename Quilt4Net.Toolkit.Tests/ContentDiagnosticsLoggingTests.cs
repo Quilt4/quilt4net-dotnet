@@ -103,11 +103,7 @@ public class ContentDiagnosticsLoggingTests
 
     private static HttpListener StartListener(out string prefix, HttpStatusCode status, TimeSpan delay)
     {
-        var port = GetFreePort();
-        prefix = $"http://127.0.0.1:{port}/";
-        var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        var listener = TestListener.Start(out prefix);
 
         _ = Task.Run(async () =>
         {
@@ -133,15 +129,6 @@ public class ContentDiagnosticsLoggingTests
         });
 
         return listener;
-    }
-
-    private static int GetFreePort()
-    {
-        using var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
     }
 
     private sealed class RecordingLoggerProvider : ILoggerProvider

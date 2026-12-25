@@ -31,6 +31,7 @@ public static class Quilt4ContentRegistration
         services.AddScoped<IEditContentService, EditContentService>();
         services.AddScoped<IContentSourceService, ContentSourceService>();
         services.AddScoped<ILanguageStateService, LanguageStateService>();
+        services.AddScoped<ContentChangeNotifier>();
         services.AddScoped<IQuilt4ContentService, Quilt4ContentService>();
         services.AddScoped<IContentAdminService, ContentAdminService>();
         // Content-aware Radzen DialogService / NotificationService wrappers. Both depend on

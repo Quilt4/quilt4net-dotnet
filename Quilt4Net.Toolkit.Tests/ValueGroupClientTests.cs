@@ -16,11 +16,7 @@ public class ValueGroupClientTests
     [Fact]
     public async Task GetAsync_Returns_Bundle_On_200()
     {
-        var port = GetFreePort();
-        var prefix = $"http://127.0.0.1:{port}/";
-        using var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        using var listener = TestListener.Start(out var prefix);
 
         _ = Task.Run(async () =>
         {
@@ -63,11 +59,7 @@ public class ValueGroupClientTests
     [Fact]
     public async Task GetAsync_Throws_ValueGroupAuthorizationException_On_401()
     {
-        var port = GetFreePort();
-        var prefix = $"http://127.0.0.1:{port}/";
-        using var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        using var listener = TestListener.Start(out var prefix);
 
         _ = Task.Run(async () =>
         {
@@ -94,11 +86,7 @@ public class ValueGroupClientTests
     [Fact]
     public async Task GetAsync_Throws_ValueGroupAuthorizationException_On_403()
     {
-        var port = GetFreePort();
-        var prefix = $"http://127.0.0.1:{port}/";
-        using var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        using var listener = TestListener.Start(out var prefix);
 
         _ = Task.Run(async () =>
         {
@@ -125,11 +113,7 @@ public class ValueGroupClientTests
     [Fact]
     public async Task GetAsync_Caches_Within_Ttl()
     {
-        var port = GetFreePort();
-        var prefix = $"http://127.0.0.1:{port}/";
-        using var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        using var listener = TestListener.Start(out var prefix);
 
         var hits = 0;
         _ = Task.Run(async () =>
@@ -169,11 +153,7 @@ public class ValueGroupClientTests
     [Fact]
     public async Task GetAsync_Returns_Stale_On_Server_Error_When_Cache_Exists()
     {
-        var port = GetFreePort();
-        var prefix = $"http://127.0.0.1:{port}/";
-        using var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        using var listener = TestListener.Start(out var prefix);
 
         var requestCount = 0;
         _ = Task.Run(async () =>
@@ -251,13 +231,4 @@ public class ValueGroupClientTests
                 });
             })
             .Build();
-
-    private static int GetFreePort()
-    {
-        using var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
-    }
 }

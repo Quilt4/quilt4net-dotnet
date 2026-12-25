@@ -82,11 +82,7 @@ public class ContentCacheDurationTests
 
     private static HttpListener StartListener(out string prefix, out ConcurrentBag<string> queries)
     {
-        var port = GetFreePort();
-        prefix = $"http://127.0.0.1:{port}/";
-        var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        var listener = TestListener.Start(out prefix);
 
         var seen = new ConcurrentBag<string>();
         queries = seen;
@@ -110,14 +106,5 @@ public class ContentCacheDurationTests
         });
 
         return listener;
-    }
-
-    private static int GetFreePort()
-    {
-        using var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
     }
 }

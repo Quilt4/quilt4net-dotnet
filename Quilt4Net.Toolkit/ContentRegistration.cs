@@ -78,6 +78,9 @@ public static class ContentRegistration
             })
             .AddQuilt4NetCorrelationId();
 
+        services.TryAddSingleton<ContentDeliveryService>();
+        services.TryAddSingleton<IContentDeliveryService>(s => s.GetRequiredService<ContentDeliveryService>());
+
         //NOTE: Holds cached content.
         services.AddSingleton<IRemoteContentCallService>(s =>
         {
@@ -86,8 +89,9 @@ public static class ContentRegistration
             var environmentName = new Features.FeatureToggle.EnvironmentName { Name = env?.EnvironmentName ?? "Production" };
             var httpClientFactory = s.GetRequiredService<IHttpClientFactory>();
             var logger = s.GetService<ILogger<RemoteContentCallService>>();
-            return new RemoteContentCallService(environmentName, co, httpClientFactory, logger);
+            return new RemoteContentCallService(environmentName, co, httpClientFactory, s.GetRequiredService<ContentDeliveryService>(), logger);
         });
+        services.TryAddSingleton<IContentStore>(s => (IContentStore)s.GetRequiredService<IRemoteContentCallService>());
 
         // The write half. Registered so a host can inject it, never called on its behalf: asserting
         // a build's strings at startup is the thing this feature exists to avoid (see

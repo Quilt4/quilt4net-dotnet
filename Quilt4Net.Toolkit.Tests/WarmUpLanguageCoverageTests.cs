@@ -69,11 +69,7 @@ public class WarmUpLanguageCoverageTests
 
     private static HttpListener StartBulkListener(out string prefix, out ConcurrentBag<Guid> warmedLanguages)
     {
-        var port = GetFreePort();
-        prefix = $"http://127.0.0.1:{port}/";
-        var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        var listener = TestListener.Start(out prefix);
 
         var warmed = new ConcurrentBag<Guid>();
         warmedLanguages = warmed;
@@ -108,14 +104,5 @@ public class WarmUpLanguageCoverageTests
         });
 
         return listener;
-    }
-
-    private static int GetFreePort()
-    {
-        using var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
     }
 }

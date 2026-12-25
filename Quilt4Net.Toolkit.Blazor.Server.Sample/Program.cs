@@ -62,6 +62,7 @@ builder.AddQuilt4NetApplicationInsightsClient();
 builder.AddQuilt4NetRemoteConfiguration();
 // Changes to it are pushed over SignalR; the Configuration page says whether they are.
 builder.AddQuilt4NetLiveConfiguration();
+builder.AddQuilt4NetLiveContent();
 
 // The rest of what the Quilt4Net panel (/quilt4net) shows: this instance's heartbeat, sending a
 // notification (needs a key with notification:write; the tab hides without it) and health checks.

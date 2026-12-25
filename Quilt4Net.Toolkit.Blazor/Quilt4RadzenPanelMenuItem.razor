@@ -1,5 +1,6 @@
 @using Quilt4Net.Toolkit.Features.Content
 @using Quilt4Net.Toolkit.Features.FeatureToggle
+@inherits ContentComponentBase
 @inject IContentService ContentService
 @inject ILanguageStateService LanguageStateService
 
@@ -56,18 +57,9 @@
 
     internal string LoadedText { get; private set; }
 
-    protected override async Task OnInitializedAsync()
-    {
-        LanguageStateService.LanguageChangedEvent += async (_, _) =>
-        {
-            await LoadContentAsync();
-            await InvokeAsync(StateHasChanged);
-        };
+    protected override IEnumerable<string> ContentKeys => [TextKey];
 
-        await LoadContentAsync();
-    }
-
-    private async Task LoadContentAsync()
+    protected override async Task LoadContentAsync()
     {
         var response = await ContentService.GetContentAsync(TextKey, DefaultText, LanguageStateService.Selected?.Key ?? Guid.Empty, ContentFormat.String, application: null, translations: Translations);
         LoadedText = !string.IsNullOrEmpty(response.Value) ? response.Value : DefaultText;

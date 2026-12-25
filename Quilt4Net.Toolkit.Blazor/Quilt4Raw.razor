@@ -1,5 +1,6 @@
 ﻿@using Quilt4Net.Toolkit.Features.Content
 @using Quilt4Net.Toolkit.Features.FeatureToggle
+@inherits ContentComponentBase
 @inject IContentService ContentService
 @inject IEditContentService EditContentService
 @inject IContentSourceService ContentSourceService
@@ -31,13 +32,10 @@ else
     [Parameter]
     public IReadOnlyDictionary<string, string> Translations { get; set; }
 
-    protected override async Task OnInitializedAsync()
+    protected override void OnInitialized()
     {
-        LanguageStateService.LanguageChangedEvent += async (_, e) =>
-        {
-            await LoadContentAsync();
-            await InvokeAsync(StateHasChanged);
-        };
+        base.OnInitialized();
+
         EditContentService.EditModeEvent += (s, e) =>
         {
             StateHasChanged();
@@ -48,11 +46,11 @@ else
             await InvokeAsync(StateHasChanged);
         };
         _showSource = ContentSourceService.Enabled;
-
-        await LoadContentAsync();
     }
 
-    private async Task LoadContentAsync()
+    protected override IEnumerable<string> ContentKeys => [Key];
+
+    protected override async Task LoadContentAsync()
     {
         _response = await ContentService.GetContentResultAsync(Key, Default, LanguageStateService.Selected?.Key ?? Guid.Empty, ContentFormat.String, application: null, translations: Translations);
         _content = _response.Value;

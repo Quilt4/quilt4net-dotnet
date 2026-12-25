@@ -47,6 +47,7 @@ public class ContentSwitchedOffTests
                 {
                     o.Quilt4NetAddress = baseAddress;
                     o.ApiKey = "test-key";
+                    o.MaterializationWait = TimeSpan.Zero;
                     o.SlowLogThreshold = TimeSpan.Zero;
                     o.FailureCacheDuration = TimeSpan.FromMinutes(5);
                 });
@@ -59,16 +60,7 @@ public class ContentSwitchedOffTests
 
     private static HttpListener StartListener(HttpStatusCode status, string body, out string prefix)
     {
-        using (var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0))
-        {
-            probe.Start();
-            prefix = $"http://127.0.0.1:{((IPEndPoint)probe.LocalEndpoint).Port}/";
-            probe.Stop();
-        }
-
-        var listener = new HttpListener();
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        var listener = TestListener.Start(out prefix);
 
         _ = Task.Run(async () =>
         {
