@@ -56,9 +56,9 @@ public class ApplicationInsightsToolProviderTests
            .Verifiable();
         var sut = new ApplicationInsightsToolProvider(ais.Object, new Quilt4NetMcpOptions { DataAccess = DataAccessLevel.DataRead });
 
-        var tools = await sut.ListToolsAsync(StubContext, default);
+        var tools = await sut.ListToolsAsync(StubContext, TestContext.Current.CancellationToken);
         await sut.CallToolAsync(ApplicationInsightsToolProvider.GetLogDetailToolName,
-            JsonDocument.Parse("""{"id":"row1","source":"Dependency"}""").RootElement, StubContext, default);
+            JsonDocument.Parse("""{"id":"row1","source":"Dependency"}""").RootElement, StubContext, TestContext.Current.CancellationToken);
 
         Sources(tools, ApplicationInsightsToolProvider.GetLogDetailToolName).Should().Contain("Dependency");
         Sources(tools, ApplicationInsightsToolProvider.GetSummaryToolName).Should().NotContain("Dependency", "steps are not grouped into summaries");
@@ -71,7 +71,7 @@ public class ApplicationInsightsToolProviderTests
         var sut = NewSut(new Quilt4NetMcpOptions { DataAccess = DataAccessLevel.DataRead });
 
         var result = await sut.CallToolAsync(ApplicationInsightsToolProvider.GetSummaryToolName,
-            JsonDocument.Parse("""{"fingerprint":"fp","source":"Dependency"}""").RootElement, StubContext, default);
+            JsonDocument.Parse("""{"fingerprint":"fp","source":"Dependency"}""").RootElement, StubContext, TestContext.Current.CancellationToken);
 
         result.IsError.Should().BeTrue();
         result.Content.Single().Text.Should().Be("source must be Trace, Exception, or Request.");
