@@ -110,7 +110,9 @@ public static class LoggingRegistration
             {
                 if (o.IncludeScopes) otelLoggerOptions.IncludeScopes = true;
             })
-            .WithTracing(b => b.AddProcessor(new Features.Logging.TelemetryIdentityActivityProcessor(identity)));
+            .WithTracing(b => b
+                .AddProcessor(new Features.Logging.TelemetryIdentityActivityProcessor(identity))
+                .AddProcessor(new Features.Logging.CorrelationIdActivityProcessor()));
 
         return new Quilt4NetLoggingBuilder(services, o);
     }

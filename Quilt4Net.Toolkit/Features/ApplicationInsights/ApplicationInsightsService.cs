@@ -987,6 +987,22 @@ AppRequests
 | project TimeGenerated, Message, Environment, Application, Version, Fingerprint, SeverityLevel, CorrelationId, Raw
 | take 1",
 
+            LogSource.Dependency => $@"
+AppDependencies
+| where _ItemId == ""{id}""
+| extend _p = todynamic(Properties)
+| extend
+    CorrelationId = tostring(_p[""CorrelationId""]),
+    Environment = {EnvironmentProjection},
+    Application = coalesce(tostring(_p[""ApplicationName""]), tostring(AppRoleName)),
+    Version = {VersionProjection},
+    Message = tostring(Name),
+    Fingerprint = base64_encode_tostring(tostring(hash(Name))),
+    SeverityLevel = iif(tobool(Success), 1, 3),
+    Raw = pack_all()
+| project TimeGenerated, Message, Environment, Application, Version, Fingerprint, SeverityLevel, CorrelationId, Raw
+| take 1",
+
             _ => throw new ArgumentOutOfRangeException(nameof(source))
         };
 
@@ -1423,7 +1439,7 @@ let fallback = union AppTraces, AppExceptions, AppRequests
     public IAsyncEnumerable<LogItem> SearchByIncidentIdAsync(IApplicationInsightsContext context, string incidentId, TimeSpan timeSpan)
     {
         var predicate = $"tostring(_p['IncidentId']) == '{EscapeKqlSingleQuoted(incidentId)}'";
-        return SearchByIdAsync(context, predicate, timeSpan);
+        return SearchByIdAsync(context, BuildSearchByIdQuery(predicate), timeSpan);
     }
 
     public IAsyncEnumerable<LogItem> SearchByCorrelationIdAsync(IApplicationInsightsContext context, string correlationId, TimeSpan timeSpan)
@@ -1433,16 +1449,12 @@ let fallback = union AppTraces, AppExceptions, AppRequests
             $"OperationId == '{escaped}' or " +
             $"tostring(_p['CorrelationId']) == '{escaped}' or " +
             $"tostring(_p['RequestId']) == '{escaped}'";
-        return SearchByIdAsync(context, predicate, timeSpan);
+        return SearchByIdAsync(context, BuildSearchByIdQuery(predicate, includeSteps: true), timeSpan);
     }
 
-    private async IAsyncEnumerable<LogItem> SearchByIdAsync(IApplicationInsightsContext context, string wherePredicate, TimeSpan timeSpan)
-    {
-        var client = GetClient(context);
-        var workspaceId = context?.WorkspaceId ?? _options.WorkspaceId;
-
-        var query = $@"
-union withsource=_Source AppTraces, AppExceptions, AppRequests
+    /// <summary>The rows that match, oldest first. With <paramref name="includeSteps"/> also queries and outgoing calls.</summary>
+    internal static string BuildSearchByIdQuery(string wherePredicate, bool includeSteps = false) => $@"
+union withsource=_Source AppTraces, AppExceptions, AppRequests{(includeSteps ? ", AppDependencies" : "")}
 | extend _p = todynamic(Properties)
 | where {wherePredicate}
 | extend
@@ -1450,12 +1462,17 @@ union withsource=_Source AppTraces, AppExceptions, AppRequests
     Application = coalesce(tostring(_p[""ApplicationName""]), tostring(AppRoleName)),
     Message = coalesce(tostring(Message), tostring(OuterMessage), tostring(Name)),
     FingerprintSource = coalesce(tostring(ProblemId), tostring(_p[""OriginalFormat""]), tostring(Message), tostring(Name)),
-    EffectiveSeverity = iif(_Source == ""AppRequests"", iif(tobool(coalesce(Success, true)), 1, 3), toint(SeverityLevel))
+    EffectiveSeverity = iif(_Source in (""AppRequests"", ""AppDependencies""), iif(tobool(coalesce(Success, true)), 1, 3), toint(SeverityLevel))
 | extend
     Id = _ItemId,
     Fingerprint = base64_encode_tostring(tostring(hash(FingerprintSource)))
 | project TimeGenerated, _Source, Application, Environment, Message, EffectiveSeverity, Id, Fingerprint
 | order by TimeGenerated asc";
+
+    private async IAsyncEnumerable<LogItem> SearchByIdAsync(IApplicationInsightsContext context, string query, TimeSpan timeSpan)
+    {
+        var client = GetClient(context);
+        var workspaceId = context?.WorkspaceId ?? _options.WorkspaceId;
 
         var response = await client.QueryWorkspaceAsync(workspaceId, query, new LogsQueryTimeRange(timeSpan));
 
@@ -1477,6 +1494,7 @@ union withsource=_Source AppTraces, AppExceptions, AppRequests
                 {
                     "AppExceptions" => LogSource.Exception,
                     "AppRequests" => LogSource.Request,
+                    "AppDependencies" => LogSource.Dependency,
                     _ => LogSource.Trace
                 };
 

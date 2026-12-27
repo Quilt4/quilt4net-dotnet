@@ -48,6 +48,39 @@ public class ApplicationInsightsToolProviderTests
     }
 
     [Fact]
+    public async Task A_step_that_the_correlation_lookup_returns_can_be_read_in_full()
+    {
+        var ais = new Mock<IApplicationInsightsService>();
+        ais.Setup(x => x.GetDetail(It.IsAny<IApplicationInsightsContext>(), "row1", LogSource.Dependency, It.IsAny<string>(), It.IsAny<TimeSpan>()))
+           .ReturnsAsync((LogDetails)null)
+           .Verifiable();
+        var sut = new ApplicationInsightsToolProvider(ais.Object, new Quilt4NetMcpOptions { DataAccess = DataAccessLevel.DataRead });
+
+        var tools = await sut.ListToolsAsync(StubContext, default);
+        await sut.CallToolAsync(ApplicationInsightsToolProvider.GetLogDetailToolName,
+            JsonDocument.Parse("""{"id":"row1","source":"Dependency"}""").RootElement, StubContext, default);
+
+        Sources(tools, ApplicationInsightsToolProvider.GetLogDetailToolName).Should().Contain("Dependency");
+        Sources(tools, ApplicationInsightsToolProvider.GetSummaryToolName).Should().NotContain("Dependency", "steps are not grouped into summaries");
+        ais.Verify();
+    }
+
+    [Fact]
+    public async Task A_summary_of_steps_is_refused()
+    {
+        var sut = NewSut(new Quilt4NetMcpOptions { DataAccess = DataAccessLevel.DataRead });
+
+        var result = await sut.CallToolAsync(ApplicationInsightsToolProvider.GetSummaryToolName,
+            JsonDocument.Parse("""{"fingerprint":"fp","source":"Dependency"}""").RootElement, StubContext, default);
+
+        result.IsError.Should().BeTrue();
+        result.Content.Single().Text.Should().Be("source must be Trace, Exception, or Request.");
+    }
+
+    private static string[] Sources(IEnumerable<McpToolDescriptor> tools, string name) =>
+        tools.Single(x => x.Name == name).InputSchema!.Value.GetProperty("properties").GetProperty("source").GetProperty("enum").EnumerateArray().Select(x => x.GetString()).ToArray();
+
+    [Fact]
     public async Task Calling_DataRead_tool_at_Metadata_level_returns_error()
     {
         var sut = NewSut(new Quilt4NetMcpOptions { DataAccess = DataAccessLevel.Metadata });

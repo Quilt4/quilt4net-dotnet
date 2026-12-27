@@ -69,8 +69,8 @@ public interface IApplicationInsightsService
     /// <summary>
     /// Returns all telemetry rows whose <c>OperationId</c> or
     /// <c>Properties.CorrelationId</c> matches <paramref name="correlationId"/>.
-    /// Searches AppTraces, AppExceptions, and AppRequests over the supplied
-    /// lookback window.
+    /// Searches AppTraces, AppExceptions, AppRequests and, for the steps of the
+    /// work, AppDependencies over the supplied lookback window.
     /// </summary>
     IAsyncEnumerable<LogItem> SearchByCorrelationIdAsync(IApplicationInsightsContext context, string correlationId, TimeSpan timeSpan);
 

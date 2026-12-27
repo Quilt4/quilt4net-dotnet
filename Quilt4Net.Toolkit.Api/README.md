@@ -28,13 +28,14 @@ app.Run();
 
 ## Correlation ID
 
-`CorrelationIdMiddleware` reads the `X-Correlation-ID` header from incoming requests; if no header is present, a new GUID is generated. The id is:
+`CorrelationIdMiddleware` reads the `X-Correlation-ID` header from incoming requests; if no header is present, or it is longer than 128 characters, a new GUID is generated. The id is:
 
 1. Stored in `HttpContext.Items["CorrelationId"]` for inspection by downstream code.
 2. Returned in the response's `X-Correlation-ID` header — clients can chain the same id to subsequent requests for distributed tracing.
 3. **Pushed into a logging scope** (`Logger.BeginScope({ ["CorrelationId"] = id })`) for the duration of the request, so every `ILogger` call made while handling the request inherits the id as a structured property.
+4. **Set on the request's span and on every span started while handling it**: the request, each query and each outgoing call. This needs no option, and it covers every path, also those that `AddHttpRequestLogging()` does not log.
 
-For the scoped id to reach `customDimensions["CorrelationId"]` on the resulting `AppTrace` / `AppException` / `AppRequest` rows, enable scope capture — scope values are not exported by default:
+So `customDimensions["CorrelationId"]` is on the `AppRequest` and `AppDependency` rows as soon as `AddQuilt4NetLogging()` is in use. For it to reach the `AppTrace` / `AppException` rows, enable scope capture — scope values are not exported by default:
 
 ```csharp
 builder.AddQuilt4NetLogging(o => o.IncludeScopes = true)
@@ -46,12 +47,12 @@ builder.AddQuilt4NetLogging(o => o.IncludeScopes = true)
 KQL pattern for "show me everything from one call chain":
 
 ```kql
-union AppTraces, AppExceptions, AppRequests
-| where Properties contains "<your-correlation-id>"
+union AppTraces, AppExceptions, AppRequests, AppDependencies
+| where tostring(Properties["CorrelationId"]) == "<your-correlation-id>"
 | order by TimeGenerated asc
 ```
 
-Or, in the toolkit's `LogView` Search tab, paste the id into the search box (it filters on both `Message` and `CorrelationId`). The Search tab's CorrelationId column also has a click-to-self-search shortcut — click any row's correlation chip and the grid re-runs scoped to that id.
+Or, in the toolkit's `LogView` Search tab, paste the id into the search box (it filters on both `Message` and `CorrelationId`). The Search tab's CorrelationId column also has a click-to-self-search shortcut — click any row's correlation chip and the grid re-runs scoped to that id. The tab shows log rows and requests; the steps come with the query above, `IApplicationInsightsService.SearchByCorrelationIdAsync` and the MCP tool `quilt4net.lookup_correlation`.
 
 ### Forwarding the correlation id on outbound calls
 
@@ -76,9 +77,37 @@ Notes:
 - **Opt-in per client by design.** Don't attach it to clients calling third-party APIs (Fortnox,
   Stripe, Azure, …) — leaking an internal id to endpoints that don't read it is pointless and noisy.
 - **No ambient id → no header.** Outside a request (background work, non-ASP.NET hosts) nothing is
-  added; an explicitly-set `X-Correlation-ID` on the request is never overwritten.
+  added until the work begins an id of its own, see below; an explicitly-set `X-Correlation-ID` on the
+  request is never overwritten.
 - Quilt4Net.Toolkit's own clients (`Content`, `RemoteConfiguration`/feature toggles, `ValueGroup`)
   already forward the id to Quilt4Net.Server automatically once `AddHttpRequestLogging()` is wired up.
+
+### Work that is not a request
+
+A background job, a message from a queue or a message on a long-lived connection has no request to take an
+id from. Begin one for each run, and its log rows, queries and outgoing calls are found by that id:
+
+```csharp
+using Quilt4Net.Toolkit.Framework;
+
+while (!stoppingToken.IsCancellationRequested)
+{
+    using var correlation = _logger.BeginCorrelation();
+    try
+    {
+        await RunAsync(stoppingToken);
+    }
+    catch (Exception e)
+    {
+        _logger.LogError(e, "The run failed.");
+    }
+}
+```
+
+- Begin it outside the `try`, so the row that says the run failed has the id too.
+- Pass an id to continue one that came with the work: `BeginCorrelation(message.CorrelationId)`.
+- `CorrelationContext.Current` gives the id of the work that is running, or null.
+- It is in the base `Quilt4Net.Toolkit` package, so it also works in a host without ASP.NET Core.
 
 ## Logging mode
 

@@ -7,9 +7,9 @@ namespace Quilt4Net.Toolkit.Framework;
 public interface ICorrelationIdAccessor
 {
     /// <summary>
-    /// The current correlation id, or <c>null</c> when there is none to propagate. A non-null value
-    /// is the id that <c>Quilt4Net.Toolkit.Api.Framework.CorrelationIdMiddleware</c> placed on the
-    /// active request (HttpContext); outside an HTTP request there is nothing to forward.
+    /// The current correlation id, or <c>null</c> when there is none to propagate: the id that
+    /// <c>Quilt4Net.Toolkit.Api.Framework.CorrelationIdMiddleware</c> gave the active request, or that of
+    /// work begun with <see cref="CorrelationContext.BeginCorrelation"/>.
     /// </summary>
     string Current { get; }
 }

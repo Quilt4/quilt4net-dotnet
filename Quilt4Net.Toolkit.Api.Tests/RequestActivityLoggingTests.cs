@@ -15,7 +15,9 @@ namespace Quilt4Net.Toolkit.Api.Tests;
 /// <summary>
 /// Application Insights SDK 3.x (OpenTelemetry based) has no RequestTelemetry on the HttpContext,
 /// so request data must land as tags on the ASP.NET Core request span to reach AppRequests.
+/// Listens to every request span in the process, so it shares a collection with the other tests that make requests.
 /// </summary>
+[Collection("Request spans")]
 public class RequestActivityLoggingTests
 {
     private static async Task<(HttpResponseMessage Response, Activity Activity)> SendAsync(HttpRequestLogMode mode, string path, Func<HttpContext, Task> handler)

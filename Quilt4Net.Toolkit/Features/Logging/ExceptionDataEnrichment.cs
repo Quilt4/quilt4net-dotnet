@@ -70,7 +70,8 @@ internal sealed class ExceptionDataLogProcessor : BaseProcessor<LogRecord>
 /// <see cref="Quilt4NetLoggingOptions.IncludeScopes"/> is enabled) onto the <see cref="LogRecord"/>
 /// attributes so scoped context — notably the <c>CorrelationId</c> pushed by
 /// <c>CorrelationIdMiddleware</c> — reaches <c>customDimensions</c>. The message template's
-/// <c>{OriginalFormat}</c> entry is skipped; existing attributes are never overwritten.
+/// <c>{OriginalFormat}</c> entry is skipped; existing attributes are never overwritten. When nested scopes
+/// name the same value, the innermost counts.
 /// </summary>
 internal sealed class ScopeAttributesLogProcessor : BaseProcessor<LogRecord>
 {
@@ -78,14 +79,14 @@ internal sealed class ScopeAttributesLogProcessor : BaseProcessor<LogRecord>
 
     public override void OnEnd(LogRecord data)
     {
-        var scopeValues = new List<KeyValuePair<string, string>>();
+        var scopeValues = new Dictionary<string, string>();
 
         data.ForEachScope(static (scope, state) =>
         {
             foreach (var pair in scope)
             {
                 if (string.IsNullOrEmpty(pair.Key) || pair.Key == OriginalFormatKey || pair.Value is null) continue;
-                state.Add(new KeyValuePair<string, string>(pair.Key, ExceptionDataEnricher.ToInvariantString(pair.Value)));
+                state[pair.Key] = ExceptionDataEnricher.ToInvariantString(pair.Value);
             }
         }, scopeValues);
 

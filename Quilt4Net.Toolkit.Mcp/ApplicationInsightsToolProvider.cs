@@ -40,7 +40,7 @@ public sealed class ApplicationInsightsToolProvider : IMcpToolProvider
           "type": "object",
           "properties": {
             "id": { "type": "string", "description": "_ItemId from the AI row (the LogItem.Id field)." },
-            "source": { "type": "string", "enum": ["Trace", "Exception", "Request"], "description": "Which AI table the row came from." },
+            "source": { "type": "string", "enum": ["Trace", "Exception", "Request", "Dependency"], "description": "Which AI table the row came from. A step (a query or an outgoing call) is a Dependency." },
             "environment": { "type": "string" },
             "lookbackHours": { "type": "integer", "minimum": 1 }
           },
@@ -134,7 +134,7 @@ public sealed class ApplicationInsightsToolProvider : IMcpToolProvider
         new McpToolDescriptor
         {
             Name = LookupCorrelationToolName,
-            Description = "Look up Application Insights rows by CorrelationId, OperationId, or RequestId (DataRead).",
+            Description = "Look up Application Insights rows by CorrelationId, OperationId, or RequestId, the steps (queries and outgoing calls) included (DataRead).",
             InputSchema = LookupCorrelationArgSchema
         }
     ];
@@ -231,7 +231,7 @@ public sealed class ApplicationInsightsToolProvider : IMcpToolProvider
     {
         var id = arguments.GetProperty("id").GetString();
         if (!TryParseSource(arguments.GetProperty("source").GetString(), out var source))
-            return Error("source must be Trace, Exception, or Request.");
+            return Error("source must be Trace, Exception, Request, or Dependency.");
 
         var environment = GetString(arguments, "environment");
         var lookback = GetLookback(arguments);
@@ -261,7 +261,7 @@ public sealed class ApplicationInsightsToolProvider : IMcpToolProvider
     private async Task<McpToolResult> GetSummaryAsync(JsonElement arguments)
     {
         var fingerprint = arguments.GetProperty("fingerprint").GetString();
-        if (!TryParseSource(arguments.GetProperty("source").GetString(), out var source))
+        if (!TryParseSource(arguments.GetProperty("source").GetString(), out var source) || source == LogSource.Dependency)
             return Error("source must be Trace, Exception, or Request.");
 
         var environment = GetString(arguments, "environment");
