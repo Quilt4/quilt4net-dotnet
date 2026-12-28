@@ -1211,7 +1211,15 @@ builder.AddQuilt4NetLogging()
     .AddHttpRequestLogging();
 ```
 
-When `Quilt4Net.Toolkit.Api`'s `CorrelationIdMiddleware` is active, every `ILogger` call inside a request is scoped with the correlation id. That id reaches `customDimensions["CorrelationId"]` only when scope capture is enabled — set `IncludeScopes` (see below). See the Api package README.
+When `Quilt4Net.Toolkit.Api`'s `CorrelationIdMiddleware` is active, a request has a correlation id, and so do every query, outgoing call and `ILogger` call made while handling it. Work that is not a request begins its own with `logger.BeginCorrelation()`:
+
+```csharp
+using Quilt4Net.Toolkit.Framework;
+
+using var correlation = logger.BeginCorrelation();
+```
+
+`AddQuilt4NetLogging()` sets the id as `customDimensions["CorrelationId"]` on requests and dependencies. On log rows it lands there only when scope capture is enabled — set `IncludeScopes` (see below). See the Api package README.
 
 ### Exception data and log scopes
 

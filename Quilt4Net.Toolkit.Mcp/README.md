@@ -35,7 +35,7 @@ builder.AddQuilt4NetApplicationInsightsClient();
 | `quilt4net.list_summaries` | DataRead | `environment?`, `lookbackHours?` | up to 100 `SummarySubset`s |
 | `quilt4net.get_summary` | DataRead | `fingerprint`, `source`, `environment?`, `lookbackHours?` | grouped `SummaryData` for one fingerprint |
 | `quilt4net.lookup_incident` | DataRead | `incidentId`, `lookbackHours?` | rows whose `Properties.IncidentId` matches |
-| `quilt4net.lookup_correlation` | DataRead | `correlationId`, `lookbackHours?` | rows whose `OperationId` / `Properties.CorrelationId` matches |
+| `quilt4net.lookup_correlation` | DataRead | `correlationId`, `lookbackHours?` | rows whose `OperationId` / `Properties.CorrelationId` matches, the steps (queries and outgoing calls, source `Dependency`) included |
 
 ## Exposed resources
 

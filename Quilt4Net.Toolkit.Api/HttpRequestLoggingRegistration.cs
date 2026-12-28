@@ -22,7 +22,7 @@ public static class HttpRequestLoggingRegistration
 
         // The inbound middleware stamps HttpContext.Items[CorrelationId]; this accessor exposes it
         // to outbound HttpClients (Toolkit's own + any consumer client opted in via
-        // AddQuilt4NetCorrelationId()). Replaces the base package's NullCorrelationIdAccessor.
+        // AddQuilt4NetCorrelationId()). Replaces the base package's AmbientCorrelationIdAccessor.
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddQuilt4NetCorrelationId();
         builder.Services.Replace(ServiceDescriptor.Singleton<ICorrelationIdAccessor, HttpContextCorrelationIdAccessor>());

@@ -13,9 +13,10 @@ public static class CorrelationIdRegistration
 {
     /// <summary>
     /// Registers the correlation-id propagation services: <see cref="CorrelationIdHandler"/> and a
-    /// fallback <see cref="ICorrelationIdAccessor"/> (which forwards nothing). In an ASP.NET host,
+    /// <see cref="ICorrelationIdAccessor"/> that gives the id of work begun with
+    /// <see cref="CorrelationContext.BeginCorrelation"/>. In an ASP.NET host,
     /// <c>AddQuilt4NetLogging().AddHttpRequestLogging()</c> (Quilt4Net.Toolkit.Api) replaces the
-    /// accessor with one that reads the current request's correlation id from <c>HttpContext</c>.
+    /// accessor with one that also reads the current request's correlation id from <c>HttpContext</c>.
     /// </summary>
     /// <remarks>
     /// This call alone does not attach propagation to any HttpClient. Opt a specific client in with
@@ -24,9 +25,9 @@ public static class CorrelationIdRegistration
     /// </remarks>
     public static IServiceCollection AddQuilt4NetCorrelationId(this IServiceCollection services)
     {
-        // Fallback accessor — overridden by the ASP.NET HttpContext-backed accessor when
+        // Accessor without ASP.NET — overridden by the ASP.NET HttpContext-backed accessor when
         // Quilt4Net.Toolkit.Api is wired up. TryAdd so an already-registered accessor wins.
-        services.TryAddSingleton<ICorrelationIdAccessor, NullCorrelationIdAccessor>();
+        services.TryAddSingleton<ICorrelationIdAccessor, AmbientCorrelationIdAccessor>();
 
         // The handler is resolved per HttpClient; transient is the required lifetime for a
         // DelegatingHandler used via AddHttpMessageHandler.

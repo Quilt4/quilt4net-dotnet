@@ -35,6 +35,17 @@ public class HttpContextCorrelationIdAccessorTests
     }
 
     [Fact]
+    public void Current_is_the_id_of_work_begun_inside_the_request()
+    {
+        var ctx = new DefaultHttpContext();
+        ctx.Items[CorrelationConstants.ItemKey] = "connection-1";
+        var accessor = new HttpContextCorrelationIdAccessor(new HttpContextAccessor { HttpContext = ctx });
+
+        using (Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance.BeginCorrelation("message-7")) accessor.Current.Should().Be("message-7");
+        accessor.Current.Should().Be("connection-1");
+    }
+
+    [Fact]
     public async Task Middleware_stores_id_under_the_shared_item_key()
     {
         // The accessor reads CorrelationConstants.ItemKey; the middleware must write the same key.
