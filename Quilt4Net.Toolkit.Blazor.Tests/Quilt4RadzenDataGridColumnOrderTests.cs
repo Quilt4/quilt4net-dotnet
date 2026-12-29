@@ -116,14 +116,62 @@ public class Quilt4RadzenDataGridColumnOrderTests : BunitContext
         Headers(cut).Should().Equal("Feature", "Organisation");
     }
 
-    private IRenderedComponent<RadzenDataGrid<Row>> RenderGrid(Action<RenderTreeBuilder> columns)
+    [Fact]
+    public void The_column_picker_shows_the_resolved_title()
+    {
+        _content.Map["col.org"] = "Organisation";
+
+        var cut = RenderGrid(b => Quilt4Column(b, 0, "col.org", "Org", nameof(Row.Name)), columnPicking: true);
+
+        PickerItems(cut).Should().Contain("Organisation");
+    }
+
+    [Fact]
+    public void The_column_picker_follows_the_language()
+    {
+        _content.Map["col.org"] = "Organisation";
+        var cut = RenderGrid(b => Quilt4Column(b, 0, "col.org", "Org", nameof(Row.Name)), columnPicking: true);
+
+        _content.Map["col.org"] = "Organisationer";
+        _language.RaiseLanguageChanged();
+
+        cut.WaitForAssertion(() => PickerItems(cut).Should().Contain("Organisationer"));
+    }
+
+    [Fact]
+    public void A_column_picker_title_set_by_the_caller_wins()
+    {
+        _content.Map["col.org"] = "Organisation";
+
+        var cut = RenderGrid(b => Quilt4Column(b, 0, "col.org", "Org", nameof(Row.Name), pickerTitle: "Picked by the caller"), columnPicking: true);
+        _language.RaiseLanguageChanged();
+
+        PickerItems(cut).Should().Contain("Picked by the caller").And.NotContain("Organisation");
+        Headers(cut).Should().Equal("Organisation");
+    }
+
+    [Fact]
+    public void The_filter_operator_can_be_set()
+    {
+        var cut = Render<Quilt4RadzenDataGridColumn<Row>>(p => p
+            .Add(x => x.Property, nameof(Row.Name))
+            .Add(x => x.FilterOperator, FilterOperator.Contains));
+
+        cut.Instance.GetFilterOperator().Should().Be(FilterOperator.Contains);
+    }
+
+    private static string[] PickerItems(IRenderedComponent<RadzenDataGrid<Row>> cut) =>
+        cut.FindAll(".rz-column-picker li").Select(x => x.TextContent.Trim()).ToArray();
+
+    private IRenderedComponent<RadzenDataGrid<Row>> RenderGrid(Action<RenderTreeBuilder> columns, bool columnPicking = false)
     {
         return Render<RadzenDataGrid<Row>>(p => p
+            .Add(g => g.AllowColumnPicking, columnPicking)
             .Add(g => g.Data, new[] { new Row { Name = "a", Feature = "b" } })
             .Add(g => g.Columns, (RenderFragment)(b => columns(b))));
     }
 
-    private static void Quilt4Column(RenderTreeBuilder b, int seq, string key, string @default, string property, int? orderIndex = null)
+    private static void Quilt4Column(RenderTreeBuilder b, int seq, string key, string @default, string property, int? orderIndex = null, string pickerTitle = null)
     {
         b.OpenComponent<Quilt4RadzenDataGridColumn<Row>>(seq);
         b.AddAttribute(seq + 1, nameof(Quilt4RadzenDataGridColumn<Row>.TitleKey), key);
@@ -132,6 +180,10 @@ public class Quilt4RadzenDataGridColumnOrderTests : BunitContext
         if (orderIndex.HasValue)
         {
             b.AddAttribute(seq + 4, nameof(RadzenDataGridColumn<Row>.OrderIndex), orderIndex.Value);
+        }
+        if (pickerTitle != null)
+        {
+            b.AddAttribute(seq + 5, nameof(RadzenDataGridColumn<Row>.ColumnPickerTitle), pickerTitle);
         }
         b.CloseComponent();
     }
