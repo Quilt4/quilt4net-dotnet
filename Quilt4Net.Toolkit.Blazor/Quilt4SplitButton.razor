@@ -64,9 +64,10 @@
     [Parameter]
     public string DefaultBusyText { get; set; }
 
-    /// <summary>Invoked when the primary button (not a menu item) is clicked.</summary>
+    /// <summary>Invoked when the primary button (not a menu item) is clicked. The component that hosts the
+    /// button renders after it.</summary>
     [Parameter]
-    public Func<Task> Click { get; set; }
+    public EventCallback Click { get; set; }
 
     /// <summary>The drop-down menu items. Each item's label is content-localised from its
     /// <see cref="Quilt4SplitButtonItem.TextKey"/> / <see cref="Quilt4SplitButtonItem.DefaultText"/>.</summary>
@@ -74,9 +75,9 @@
     public IReadOnlyList<Quilt4SplitButtonItem> Items { get; set; }
 
     /// <summary>Invoked with the chosen item's <see cref="Quilt4SplitButtonItem.Value"/> when a
-    /// menu item is clicked.</summary>
+    /// menu item is clicked. The component that hosts the button renders after it.</summary>
     [Parameter]
-    public Func<string, Task> ItemClick { get; set; }
+    public EventCallback<string> ItemClick { get; set; }
 
     protected override IEnumerable<string> ContentKeys => [TextKey, BusyTextKey, ..(Items ?? []).Select(x => x.TextKey)];
 
@@ -98,17 +99,8 @@
         _items = resolved;
     }
 
-    private async Task OnClickAsync(RadzenSplitButtonItem item)
-    {
-        if (item is null)
-        {
-            if (Click != null) await Click();
-        }
-        else if (ItemClick != null)
-        {
-            await ItemClick(item.Value);
-        }
-    }
+    private Task OnClickAsync(RadzenSplitButtonItem item) =>
+        item is null ? Click.InvokeAsync() : ItemClick.InvokeAsync(item.Value);
 
     private sealed record ResolvedItem(Quilt4SplitButtonItem Item, string Text);
 }
