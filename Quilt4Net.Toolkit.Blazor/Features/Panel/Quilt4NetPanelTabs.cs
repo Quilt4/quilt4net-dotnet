@@ -5,6 +5,7 @@ using Quilt4Net.Toolkit.Features.FeatureToggle;
 using Quilt4Net.Toolkit.Features.Health;
 using Quilt4Net.Toolkit.Features.HeartbeatReporting;
 using Quilt4Net.Toolkit.Features.Notification;
+using Quilt4Net.Toolkit.Features.ReleaseNotes;
 
 namespace Quilt4Net.Toolkit.Blazor.Features.Panel;
 
@@ -32,7 +33,10 @@ public enum Quilt4NetPanelTabs
     /// <summary>The application's registered health components and hosted-service probes, checked in the process.</summary>
     Health = 32,
 
-    All = Connection | Content | Configuration | Heartbeat | Notifications | Health
+    /// <summary>The application's versions, what changed in each and the environments it was released to.</summary>
+    ReleaseNotes = 64,
+
+    All = Connection | Content | Configuration | Heartbeat | Notifications | Health | ReleaseNotes
 }
 
 /// <summary>Which tabs the panel shows: asked for, registered by the host, on for the team, allowed for the key.</summary>
@@ -52,6 +56,7 @@ internal static class Quilt4NetPanelVisibility
         if (Has<IHeartbeatStatus>() && AreaOn("Monitoring")) visible |= Quilt4NetPanelTabs.Heartbeat;
         if (Has<INotificationClient>() && !inBrowser && AreaOn("Monitoring") && KeyAllows("Notifications", "notification:write")) visible |= Quilt4NetPanelTabs.Notifications;
         if (Has<IHealthService>()) visible |= Quilt4NetPanelTabs.Health;
+        if (Has<IReleaseNoteService>() && AreaOn("Documentation") && KeyAllows("Content", "release:read")) visible |= Quilt4NetPanelTabs.ReleaseNotes;
         return visible & requested;
     }
 }

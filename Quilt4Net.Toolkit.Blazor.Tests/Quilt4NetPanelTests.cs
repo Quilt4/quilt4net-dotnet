@@ -9,6 +9,7 @@ using Quilt4Net.Toolkit.Features.FeatureToggle;
 using Quilt4Net.Toolkit.Features.Health;
 using Quilt4Net.Toolkit.Features.HeartbeatReporting;
 using Quilt4Net.Toolkit.Features.Notification;
+using Quilt4Net.Toolkit.Features.ReleaseNotes;
 using Quilt4Net.Toolkit.Framework;
 using Xunit;
 
@@ -137,6 +138,7 @@ public class Quilt4NetPanelTests : BunitContext
         Services.AddSingleton(Mock.Of<IHeartbeatStatus>());
         Services.AddSingleton(Mock.Of<INotificationClient>());
         Services.AddSingleton(Mock.Of<IHealthService>());
+        Services.AddSingleton(Mock.Of<IReleaseNoteService>());
     }
 
     private static Quilt4NetEndpointCheck Check(string feature, WhoAmIResponse whoAmI)
