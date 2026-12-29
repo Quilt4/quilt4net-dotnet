@@ -70,7 +70,8 @@ public record RemoteConfigurationOptions
     /// When true (default), an expired cache entry is returned immediately and refreshed in the
     /// background (stale-while-revalidate) — fast, but the caller may see one slightly stale value.
     /// When false, an expired entry is refreshed synchronously so the caller always gets a fresh
-    /// value (subject to <see cref="HttpTimeout"/>), at the cost of blocking on the refresh.
+    /// value (subject to <see cref="HttpTimeout"/>), at the cost of blocking on the refresh. When that
+    /// refresh fails, the last known value is served rather than the caller's fallback.
     /// </summary>
     public bool StaleWhileRevalidate { get; set; } = true;
 
