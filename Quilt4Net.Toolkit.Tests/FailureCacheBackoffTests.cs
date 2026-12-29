@@ -181,6 +181,64 @@ public class FailureCacheBackoffTests
         recovered.Should().BeTrue("the server is reachable again and says True");
     }
 
+    [Fact]
+    public async Task Configuration_Keeps_The_Last_Known_Value_When_The_Server_Fails()
+    {
+        using var listener = StartSwitchableListener(out var prefix, out var mode, out _);
+        var service = BuildToggleService(prefix, o =>
+        {
+            o.StaleWhileRevalidate = false;
+            o.FailureCacheDuration = TimeSpan.FromMinutes(1);
+            o.MaxFailureCacheDuration = TimeSpan.FromMinutes(1);
+        });
+
+        mode.ServeToggle("True", validFor: ShortFailure);
+        (await service.GetToggleAsync("AssistantPanel.Enabled", fallback: false)).Should().BeTrue();
+        await Task.Delay(LongEnoughToOutlast, TestContext.Current.CancellationToken);
+
+        mode.Fail(HttpStatusCode.InternalServerError);
+
+        (await service.GetToggleAsync("AssistantPanel.Enabled", fallback: false)).Should().BeTrue("the server said True before it failed");
+        var held = await service.GetToggleResultAsync("AssistantPanel.Enabled", fallback: false);
+        held.Value.Should().BeTrue("the value is kept while the failure is held too");
+        held.Source.Should().Be(ConfigurationSource.StaleCache);
+        held.Stale.Should().BeTrue("the server has not confirmed it since it failed");
+    }
+
+    [Fact]
+    public async Task Configuration_Keeps_The_Last_Known_Value_When_The_Read_Times_Out()
+    {
+        using var listener = StartSwitchableListener(out var prefix, out var mode, out _);
+        var service = BuildToggleService(prefix, o =>
+        {
+            o.StaleWhileRevalidate = false;
+            o.HttpTimeout = TimeSpan.FromSeconds(1);
+        });
+
+        mode.ServeToggle("True", validFor: ShortFailure);
+        (await service.GetToggleAsync("AssistantPanel.Enabled", fallback: false)).Should().BeTrue();
+        await Task.Delay(LongEnoughToOutlast, TestContext.Current.CancellationToken);
+
+        mode.Stall(TimeSpan.FromSeconds(3));
+
+        (await service.GetToggleAsync("AssistantPanel.Enabled", fallback: false)).Should().BeTrue("a slow network must not switch the feature off");
+    }
+
+    [Fact]
+    public async Task Configuration_Falls_Back_To_The_Default_When_The_Read_Is_Refused()
+    {
+        using var listener = StartSwitchableListener(out var prefix, out var mode, out _);
+        var service = BuildToggleService(prefix, o => o.StaleWhileRevalidate = false);
+
+        mode.ServeToggle("True", validFor: ShortFailure);
+        (await service.GetToggleAsync("AssistantPanel.Enabled", fallback: false)).Should().BeTrue();
+        await Task.Delay(LongEnoughToOutlast, TestContext.Current.CancellationToken);
+
+        mode.Fail(HttpStatusCode.Forbidden);
+
+        (await service.GetToggleAsync("AssistantPanel.Enabled", fallback: false)).Should().BeFalse("a 403 is the team's choice or a missing scope, not a passing fault");
+    }
+
     private static (IContentService Content, IRemoteContentCallService Remote) BuildContentService(string baseAddress, Action<ContentOptions> configure)
     {
         var host = Host.CreateDefaultBuilder()
@@ -244,6 +302,7 @@ public class FailureCacheBackoffTests
                 }
 
                 Interlocked.Increment(ref hits);
+                await Task.Delay(state.Delay);
                 var (status, body, validFor) = state.Current;
                 ctx.Response.StatusCode = (int)status;
                 if (body != null)
@@ -264,6 +323,12 @@ public class FailureCacheBackoffTests
     {
         private volatile Tuple<HttpStatusCode, string, TimeSpan> _current =
             Tuple.Create(HttpStatusCode.OK, (string)null, TimeSpan.FromMinutes(10));
+
+        private long _delayTicks;
+
+        public TimeSpan Delay => TimeSpan.FromTicks(Interlocked.Read(ref _delayTicks));
+
+        public void Stall(TimeSpan delay) => Interlocked.Exchange(ref _delayTicks, delay.Ticks);
 
         public (HttpStatusCode Status, string Body, TimeSpan ValidFor) Current =>
             (_current.Item1, _current.Item2, _current.Item3);
