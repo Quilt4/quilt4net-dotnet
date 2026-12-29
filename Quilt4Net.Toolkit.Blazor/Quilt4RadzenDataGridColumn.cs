@@ -26,6 +26,7 @@ namespace Quilt4Net.Toolkit.Blazor;
 public class Quilt4RadzenDataGridColumn<TItem> : RadzenDataGridColumn<TItem>, IDisposable
 {
     private ContentFollower _follower;
+    private bool _callerSetsPickerTitle;
 
     [Inject] private IServiceProvider ServiceProvider { get; set; }
 
@@ -53,6 +54,13 @@ public class Quilt4RadzenDataGridColumn<TItem> : RadzenDataGridColumn<TItem>, ID
     internal string LoadedTitle { get; private set; }
 
     /// <inheritdoc />
+    public override Task SetParametersAsync(ParameterView parameters)
+    {
+        _callerSetsPickerTitle = parameters.TryGetValue<string>(nameof(ColumnPickerTitle), out var title) && title != null;
+        return base.SetParametersAsync(parameters);
+    }
+
+    /// <inheritdoc />
     protected override async Task OnInitializedAsync()
     {
         await base.OnInitializedAsync();
@@ -73,6 +81,9 @@ public class Quilt4RadzenDataGridColumn<TItem> : RadzenDataGridColumn<TItem>, ID
         // SetTitle rather than assigning Title: the grid reads the title through GetTitle(), and this is
         // the same path Radzen's own column picker uses to rename a column at runtime.
         SetTitle(LoadedTitle);
+
+        // The picker does not read GetTitle(): it shows ColumnPickerTitle, or Title, which is not set here.
+        if (!_callerSetsPickerTitle) ColumnPickerTitle = LoadedTitle;
     }
 
     // Radzen's Dispose is public but not virtual, so it cannot be overridden. Re-implementing IDisposable
