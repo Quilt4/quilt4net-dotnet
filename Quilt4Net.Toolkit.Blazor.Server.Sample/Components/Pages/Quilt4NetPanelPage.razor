@@ -1,6 +1,16 @@
 @page "/quilt4net"
 @using Quilt4Net.Toolkit.Blazor.Features.Panel
+@inject NavigationManager Navigation
 
 @* Quilt4Net in one place (#144). A real application puts this page behind its own role or policy. *@
 
-<Quilt4NetPanel @rendermode="InteractiveServer" />
+<Quilt4NetPanel SelectedTab="@Selected" SelectedTabChanged="@Select" />
+
+@code {
+    [SupplyParameterFromQuery(Name = "tab")] private string Tab { get; set; }
+
+    private Quilt4NetPanelTabs Selected => Enum.TryParse<Quilt4NetPanelTabs>(Tab, true, out var tab) ? tab : Quilt4NetPanelTabs.Connection;
+
+    private void Select(Quilt4NetPanelTabs tab)
+        => Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("tab", tab == Quilt4NetPanelTabs.Connection ? null : tab.ToString().ToLowerInvariant()), replace: true);
+}
