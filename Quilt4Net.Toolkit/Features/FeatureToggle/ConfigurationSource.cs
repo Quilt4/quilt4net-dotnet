@@ -23,7 +23,8 @@ public enum ConfigurationSource
 
     /// <summary>
     /// Served from the local cache after its lifetime expired, with a background refresh started
-    /// (stale-while-revalidate). The value came from the server, but may be out of date.
+    /// (stale-while-revalidate), or because reading it again failed. The value came from the server, but
+    /// may be out of date.
     /// </summary>
     StaleCache,
 

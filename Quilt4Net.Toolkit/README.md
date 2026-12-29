@@ -163,11 +163,12 @@ if (result.Source == ConfigurationSource.Fallback)
 |---|---|
 | `Server` | Fetched from Quilt4Net.Server on this call. |
 | `Cache` | Served from the local cache, within its lifetime. |
-| `StaleCache` | Served past its lifetime while a background refresh runs. |
-| `Fallback` | The caller's fallback — nothing was reached, or the server has no value for the key. |
+| `StaleCache` | Served past its lifetime while a background refresh runs, or because reading it again failed. |
+| `Fallback` | The caller's fallback — nothing was ever reached, the read was refused, or the server has no value for the key. |
 | `Unknown` | The implementation does not report provenance (the default interface implementation). |
 
-A failed call is held only for `FailureCacheDuration` (widening per consecutive failure), so a
+A read that times out or fails serves the last value the server gave, so a slow network does not switch
+a feature off. The caller's fallback is for a key that has never been answered. A failed call is held only for `FailureCacheDuration` (widening per consecutive failure), so a
 recovered server is picked up in seconds rather than at the end of a full cache lifetime.
 
 ## Content management
