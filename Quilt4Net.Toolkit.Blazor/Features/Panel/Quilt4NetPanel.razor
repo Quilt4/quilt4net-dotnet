@@ -14,7 +14,7 @@
 }
 else
 {
-    <RadzenTabs @bind-SelectedIndex="_selected">
+    <RadzenTabs SelectedIndex="@_selected" SelectedIndexChanged="@ChooseAsync">
         <Tabs>
             @if (Shows(Quilt4NetPanelTabs.Connection))
             {
@@ -60,19 +60,45 @@ else
     /// <summary>The tabs the panel may show; each still needs its service, its area and its scope. Default: all.</summary>
     [Parameter] public Quilt4NetPanelTabs Tabs { get; set; } = Quilt4NetPanelTabs.All;
 
-    /// <summary>The tab open first.</summary>
+    /// <summary>
+    /// The open tab. The panel follows it when its value changes, and opens the first tab that shows when this one does not.
+    /// </summary>
     [Parameter] public Quilt4NetPanelTabs SelectedTab { get; set; } = Quilt4NetPanelTabs.Connection;
+
+    /// <summary>
+    /// Raised when the user chooses another tab, so the page can keep it in its address. Not raised when the panel opens the
+    /// first tab because <see cref="SelectedTab"/> does not show.
+    /// </summary>
+    [Parameter] public EventCallback<Quilt4NetPanelTabs> SelectedTabChanged { get; set; }
 
     private IReadOnlyList<Quilt4NetEndpointCheck> _checks;
     private Quilt4NetPanelTabs _visible;
+    private List<Quilt4NetPanelTabs> _order = [];
+    private Quilt4NetPanelTabs? _requested;
     private int _selected;
 
     protected override async Task OnInitializedAsync()
     {
         _checks = await Quilt4NetEndpoints.CheckAsync(ServiceProvider, Quilt4NetEndpoints.Registered(ServiceProvider));
         _visible = Quilt4NetPanelVisibility.Visible(ServiceProvider, _checks, Tabs, OperatingSystem.IsBrowser());
-        var order = Enum.GetValues<Quilt4NetPanelTabs>().Where(x => x is not Quilt4NetPanelTabs.None and not Quilt4NetPanelTabs.All && _visible.HasFlag(x)).ToList();
-        _selected = Math.Max(0, order.IndexOf(SelectedTab));
+        _order = Enum.GetValues<Quilt4NetPanelTabs>().Where(x => x is not Quilt4NetPanelTabs.None and not Quilt4NetPanelTabs.All && _visible.HasFlag(x)).ToList();
+        OpenRequested();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (SelectedTab == _requested) return;
+        _requested = SelectedTab;
+        OpenRequested();
+    }
+
+    private void OpenRequested() => _selected = Math.Max(0, _order.IndexOf(SelectedTab));
+
+    private Task ChooseAsync(int index)
+    {
+        if (index == _selected) return Task.CompletedTask;
+        _selected = index;
+        return SelectedTabChanged.InvokeAsync(_order[index]);
     }
 
     private bool Shows(Quilt4NetPanelTabs tab) => _visible.HasFlag(tab);

@@ -876,11 +876,41 @@ A tab shows only when the application registered its feature (`AddQuilt4NetBlazo
 `AddQuilt4NetRemoteConfiguration`, `AddQuilt4NetHeartbeatReporting`, `AddQuilt4NetNotifications`,
 `AddQuilt4NetHealth`), the team has the feature's area on in Quilt4Net, and the key is not known to lack
 the scope it needs. **Send notification** needs `notification:write` and never shows in a WebAssembly
-app, where the key would be public. Limit the tabs with `Tabs`, and choose the first with `SelectedTab`:
+app, where the key would be public. Limit the tabs with `Tabs`, and choose the open one with `SelectedTab`:
 
 ```razor
 <Quilt4NetPanel Tabs="Quilt4NetPanelTabs.Connection | Quilt4NetPanelTabs.Content" />
 ```
+
+### Give each tab an address
+
+`SelectedTabChanged` tells the page which tab the user chose, and the panel follows `SelectedTab` when its
+value changes. The page can then keep the open tab in its address, so it survives a reload and can be shared as
+a link, such as `/developer/quilt4net?tab=heartbeat`:
+
+```razor
+@page "/developer/quilt4net"
+@rendermode InteractiveServer
+@using Quilt4Net.Toolkit.Blazor.Features.Panel
+@inject NavigationManager Navigation
+
+<Quilt4NetPanel SelectedTab="@Selected" SelectedTabChanged="@Select" />
+
+@code {
+    [SupplyParameterFromQuery(Name = "tab")] private string Tab { get; set; }
+
+    private Quilt4NetPanelTabs Selected => Enum.TryParse<Quilt4NetPanelTabs>(Tab, true, out var tab) ? tab : Quilt4NetPanelTabs.Connection;
+
+    private void Select(Quilt4NetPanelTabs tab)
+        => Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("tab", tab == Quilt4NetPanelTabs.Connection ? null : tab.ToString().ToLowerInvariant()), replace: true);
+}
+```
+
+- **The page has to be interactive**, not only the panel: a static page cannot pass an event to an interactive
+  component. Leave out `@rendermode` when the whole application is interactive already.
+- **The panel never changes the address itself.** Without `SelectedTabChanged` it works on its own.
+- **A tab that does not show**, because its feature, area or scope is missing, opens the first one that does.
+  The event is not raised, so the address stays as it was.
 
 **Who may open it is the application's to decide.** The panel shows configuration and can change
 content and send notifications, so put its page behind the application's own role or policy. Each tab is
