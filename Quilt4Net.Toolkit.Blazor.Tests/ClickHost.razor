@@ -1,0 +1,35 @@
+@* A page that changes its own state in the buttons' handlers, written the way a consumer writes it. *@
+@using Quilt4Net.Toolkit.Blazor
+
+<Quilt4Button TextKey="host.add" DefaultText="Add" Click="@AddAsync" />
+@foreach (var step in new[] { 10 })
+{
+    <Quilt4Button TextKey="host.more" DefaultText="More" Click="@(() => AddManyAsync(step))" />
+}
+<Quilt4SplitButton TextKey="host.split" DefaultText="Split" Click="@AddAsync" ItemClick="@ChooseAsync" Items="@_items" />
+<p id="count">@_count</p>
+<p id="chosen">@_chosen</p>
+
+@code {
+    private readonly IReadOnlyList<Quilt4SplitButtonItem> _items = [new Quilt4SplitButtonItem { TextKey = "host.item", DefaultText = "Item", Value = "item-1" }];
+    private int _count;
+    private string _chosen;
+
+    private Task AddAsync()
+    {
+        _count++;
+        return Task.CompletedTask;
+    }
+
+    private Task AddManyAsync(int step)
+    {
+        _count += step;
+        return Task.CompletedTask;
+    }
+
+    private Task ChooseAsync(string value)
+    {
+        _chosen = value;
+        return Task.CompletedTask;
+    }
+}
