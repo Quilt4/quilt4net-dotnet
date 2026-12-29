@@ -35,6 +35,12 @@ internal record CachedContent
     /// <inheritdoc cref="ServedLanguageKey"/>
     public bool IsStageFallback { get; init; }
 
+    /// <summary>
+    /// True for the answer to a read of this key alone, which carried the caller's translations. False for a
+    /// value that was loaded in bulk or pushed, where the server was never told of them.
+    /// </summary>
+    public bool ReadByKey { get; init; }
+
     /// <summary>When the server started reading the value, by its clock. Null for a default, and from an older server.</summary>
     public DateTime? ResolvedUtc { get; init; }
 }
