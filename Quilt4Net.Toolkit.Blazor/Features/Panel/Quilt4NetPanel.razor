@@ -52,6 +52,12 @@ else
                     <Quilt4NetHealthView />
                 </RadzenTabsItem>
             }
+            @if (Shows(Quilt4NetPanelTabs.ReleaseNotes))
+            {
+                <RadzenTabsItem Text="Release notes" Icon="new_releases">
+                    <Quilt4NetReleaseNotesView />
+                </RadzenTabsItem>
+            }
         </Tabs>
     </RadzenTabs>
 }

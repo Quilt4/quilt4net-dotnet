@@ -1,0 +1,159 @@
+@using System.Globalization
+@using Microsoft.Extensions.DependencyInjection
+@using Quilt4Net.Toolkit.Features.ReleaseNotes
+@inject IServiceProvider ServiceProvider
+
+@if (_service == null)
+{
+    <RadzenText TextStyle="TextStyle.Body2">Release notes are not set up. Call AddQuilt4NetContent() during startup, with a key that has release:read.</RadzenText>
+}
+else
+{
+    <RadzenStack Orientation="Orientation.Vertical" Gap="1rem">
+        <RadzenStack Orientation="Orientation.Horizontal" Gap="1rem" AlignItems="AlignItems.Center" Wrap="FlexWrap.Wrap">
+            <RadzenFormField Text="Environment" AllowFloatingLabel="false">
+                <RadzenDropDown TValue="string" Data="@_environments" Value="@_environment" ValueChanged="@ChooseEnvironmentAsync" AllowClear="true" Placeholder="All" Style="width: 200px;" />
+            </RadzenFormField>
+            <RadzenStack Orientation="Orientation.Horizontal" Gap="6px" AlignItems="AlignItems.Center">
+                <RadzenCheckBox TValue="bool" Name="@_preReleaseName" Value="@_includePreRelease" ValueChanged="@IncludePreReleaseAsync" />
+                <RadzenLabel Text="Include pre-releases" Component="@_preReleaseName" />
+            </RadzenStack>
+            @if (_loading)
+            {
+                <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate" Size="ProgressBarCircularSize.ExtraSmall" />
+            }
+        </RadzenStack>
+
+        @if (_notes.Count == 0 && !_loading)
+        {
+            <RadzenText TextStyle="TextStyle.Body2">No release notes to show. If you expected some, the application's log says whether they could be read.</RadzenText>
+        }
+        @foreach (var note in _notes)
+        {
+            <RadzenCard @key="note.Version" data-version="@note.Version">
+                <RadzenStack Orientation="Orientation.Horizontal" Gap="8px" AlignItems="AlignItems.Center" Wrap="FlexWrap.Wrap">
+                    <RadzenText TextStyle="TextStyle.H6" Style="margin: 0;">@note.Version</RadzenText>
+                    @if (note.IsPreRelease)
+                    {
+                        <RadzenBadge BadgeStyle="BadgeStyle.Warning" Text="Pre-release" />
+                    }
+                    @if (Releases(note).Count == 0)
+                    {
+                        <RadzenText TextStyle="TextStyle.Caption">No release recorded</RadzenText>
+                    }
+                    @foreach (var release in Releases(note))
+                    {
+                        <RadzenBadge BadgeStyle="BadgeStyle.Base" Text="@($"{release.Environment} {release.ReleasedUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}")" Style="text-transform: none;" />
+                    }
+                </RadzenStack>
+                @if (!string.IsNullOrWhiteSpace(note.Markdown))
+                {
+                    <div style="@SummaryHeadings"><RadzenMarkdown Text="@note.Markdown" AllowHtml="false" /></div>
+                }
+                @if (note.Changes is { Count: > 0 })
+                {
+                    <ul style="margin: 12px 0 0; padding-left: 1.25rem;">
+                        @foreach (var change in note.Changes)
+                        {
+                            <li style="margin-bottom: 4px;">
+                                @if (!string.IsNullOrWhiteSpace(change.Label))
+                                {
+                                    <RadzenBadge BadgeStyle="@StyleOf(change.Label)" Text="@change.Label" Style="margin-right: 6px;" />
+                                }
+                                @change.Text
+                            </li>
+                        }
+                    </ul>
+                }
+            </RadzenCard>
+        }
+
+        @if (_olderFailed)
+        {
+            <RadzenAlert AlertStyle="AlertStyle.Warning" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" Style="margin: 0;">Older versions could not be read. The application's log says why.</RadzenAlert>
+        }
+        @if (_hasOlder)
+        {
+            <div><RadzenButton Text="Show older" Icon="expand_more" Variant="Variant.Outlined" Disabled="@_loading" Click="@ShowOlderAsync" /></div>
+        }
+    </RadzenStack>
+}
+
+@code {
+    private const string BeforeEveryVersion = "0.0.0-0";
+
+    // The theme sizes a markdown heading for a page, far larger than the version it belongs to.
+    private static readonly string SummaryHeadings = string.Join(" ", Enumerable.Range(1, 6).Select(x => $"--rz-text-h{x}-font-size: 1rem;"));
+
+    private readonly string _preReleaseName = $"pre-release-{Guid.NewGuid():N}";
+    private IReleaseNoteService _service;
+    private List<ReleaseNoteDto> _notes = [];
+    private List<string> _environments = [];
+    private string _environment;
+    private bool _includePreRelease;
+    private bool _loading;
+    private bool _hasOlder;
+    private bool _olderFailed;
+    private int _request;
+
+    protected override Task OnInitializedAsync()
+    {
+        _service = ServiceProvider.GetService<IReleaseNoteService>();
+        return _service == null ? Task.CompletedTask : LoadAsync();
+    }
+
+    private Task ChooseEnvironmentAsync(string environment)
+    {
+        _environment = environment;
+        return LoadAsync();
+    }
+
+    private Task IncludePreReleaseAsync(bool include)
+    {
+        _includePreRelease = include;
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (await ReadAsync(null) is not { } delta) return;
+        _notes = [.. delta.Notes];
+        _hasOlder = delta.Truncated && delta.HasNews;
+        _olderFailed = false;
+    }
+
+    private async Task ShowOlderAsync()
+    {
+        if (await ReadAsync(_notes[^1].Version) is not { } delta) return;
+
+        // The range includes the version it runs to, so an empty answer means that the reading failed.
+        _olderFailed = !delta.HasNews;
+        if (_olderFailed) return;
+        _notes.AddRange(delta.Notes.Where(x => _notes.All(n => n.Version != x.Version)).ToList());
+        _hasOlder = delta.Truncated;
+    }
+
+    /// <summary>The answer, or null when the user has made another choice since it was asked for.</summary>
+    private async Task<ReleaseNoteDeltaDto> ReadAsync(string toVersion)
+    {
+        var request = ++_request;
+        _loading = true;
+        var delta = await _service.GetRangeAsync(BeforeEveryVersion, toVersion, new ReleaseNoteQuery { Environment = _environment, IncludePreRelease = _includePreRelease });
+        if (request != _request) return null;
+
+        _loading = false;
+        delta ??= ReleaseNoteDeltaDto.Empty;
+        _environments = _environments.Concat(delta.Notes.SelectMany(Releases).Select(x => x.Environment)).Distinct().Order().ToList();
+        return delta;
+    }
+
+    private static IReadOnlyList<ReleaseNoteReleaseDto> Releases(ReleaseNoteDto note) => note.Releases ?? [];
+
+    private static BadgeStyle StyleOf(string label) => label switch
+    {
+        ReleaseNoteLabels.Feature => BadgeStyle.Success,
+        ReleaseNoteLabels.Bugfix => BadgeStyle.Danger,
+        ReleaseNoteLabels.Technical => BadgeStyle.Info,
+        _ => BadgeStyle.Secondary
+    };
+}

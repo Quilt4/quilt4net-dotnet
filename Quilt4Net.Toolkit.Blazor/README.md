@@ -871,11 +871,13 @@ The dropdown is not rendered at all when every entry is shared, since there woul
 | Heartbeat | `Quilt4NetHeartbeatView` | What this instance reports (application, environment, version, machine, capabilities, metrics), when it last sent, what the server answered, and **Send now**. |
 | Send notification | `Quilt4NetNotificationSender` | Sends a notification to the team's phones with a category from the team's list, and says how many phones it reached. |
 | Health | `Quilt4NetHealthView` | The components and hosted-service probes the application registered with `AddQuilt4NetHealth`, checked in the process. No HTTP call; not the dependencies, version, metrics or certificate self-check that `/api/health` adds. |
+| Release notes | `Quilt4NetReleaseNotesView` | The application's versions, newest first: what changed in each, and the environments it was released to and when. Choose one environment, and whether pre-releases show. |
 
 A tab shows only when the application registered its feature (`AddQuilt4NetBlazorContent`,
 `AddQuilt4NetRemoteConfiguration`, `AddQuilt4NetHeartbeatReporting`, `AddQuilt4NetNotifications`,
 `AddQuilt4NetHealth`), the team has the feature's area on in Quilt4Net, and the key is not known to lack
-the scope it needs. **Send notification** needs `notification:write` and never shows in a WebAssembly
+the scope it needs. **Release notes** comes with `AddQuilt4NetBlazorContent` and needs the Documentation area
+and `release:read`. **Send notification** needs `notification:write` and never shows in a WebAssembly
 app, where the key would be public. Limit the tabs with `Tabs`, and choose the open one with `SelectedTab`:
 
 ```razor
