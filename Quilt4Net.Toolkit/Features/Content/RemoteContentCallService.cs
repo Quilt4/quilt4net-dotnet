@@ -175,7 +175,7 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
 
         try
         {
-            _localCache.TryGetValue(cacheKey, out var cached);
+            var cached = Held(cacheKey, languageKey, translations);
             var needRefresh = cached == null || DateTime.UtcNow > cached.ValidTo;
 
             // Per-resolution result lines are Debug — they fire on every content read (typically a
@@ -404,7 +404,8 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
             if (string.IsNullOrEmpty(request?.Key)) continue;
 
             var cacheKey = BuildCacheKey(request.Key, languageKey, effectiveApplication);
-            if (_localCache.TryGetValue(cacheKey, out var cached) && DateTime.UtcNow <= cached.ValidTo && !cached.IsDefault)
+            var cached = Held(cacheKey, languageKey, request.Translations);
+            if (cached is { IsDefault: false } && DateTime.UtcNow <= cached.ValidTo)
             {
                 result[request.Key] = cached.Value ?? request.DefaultValue;
             }
@@ -883,6 +884,7 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
             {
                 Value = result.Value,
                 ValidTo = result.ValidTo,
+                ReadByKey = true,
                 ServedLanguageKey = result.ServedLanguageKey,
                 FallbackReason = result.FallbackReason,
                 IsStageFallback = result.IsStageFallback,
@@ -976,6 +978,7 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
                 {
                     Value = result.Value,
                     ValidTo = result.ValidTo,
+                    ReadByKey = true,
                     ServedLanguageKey = result.ServedLanguageKey,
                     FallbackReason = result.FallbackReason,
                     IsStageFallback = result.IsStageFallback,
@@ -1074,20 +1077,51 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
     /// would put a network call on the path that exists because the network is slow.
     /// </para>
     /// </remarks>
-    private string LocalFallback(string defaultValue, Guid languageKey, IReadOnlyDictionary<string, string> translations)
+    private string LocalFallback(string defaultValue, Guid languageKey, IReadOnlyDictionary<string, string> translations) =>
+        SuppliedText(languageKey, translations) ?? defaultValue;
+
+    private string SuppliedText(Guid languageKey, IReadOnlyDictionary<string, string> translations)
     {
-        if (translations is not { Count: > 0 } || languageKey == Guid.Empty) return defaultValue;
+        if (translations is not { Count: > 0 } || languageKey == Guid.Empty) return null;
 
         var name = _languages?.FirstOrDefault(l => l.Key == languageKey)?.Name;
-        if (string.IsNullOrEmpty(name)) return defaultValue;
+        if (string.IsNullOrEmpty(name)) return null;
 
         foreach (var (language, value) in translations)
         {
             if (string.Equals(language, name, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(value)) return value;
         }
 
-        return defaultValue;
+        return null;
     }
+
+    /// <summary>
+    /// The value held for a key. A bulk load gives the text of another language for a key with no text in this
+    /// one; when the caller supplies that text, the entry becomes the supplied text, due for a read by key.
+    /// </summary>
+    /// <remarks>
+    /// The server stores a supplied translation only on a read by key, which a fresh entry prevents. The entry
+    /// is replaced, not ignored, so the refresh is started once, a failure is held as for any other key, and
+    /// what is shown meanwhile is in the right language. An answer to a read by key is left alone, since the
+    /// server has then seen the text and asking on every render would not change its answer.
+    /// </remarks>
+    private CachedContent Held(string cacheKey, Guid languageKey, IReadOnlyDictionary<string, string> translations)
+    {
+        if (!_localCache.TryGetValue(cacheKey, out var held)) return null;
+        if (!IsLoadedInAnotherLanguage(held, languageKey) || SuppliedText(languageKey, translations) is not { } supplied) return held;
+
+        lock (_writeLock)
+        {
+            if (!_localCache.TryGetValue(cacheKey, out held) || !IsLoadedInAnotherLanguage(held, languageKey)) return held;
+
+            var replacement = new CachedContent { Value = supplied, ValidTo = DateTime.MinValue, IsDefault = true };
+            _localCache[cacheKey] = replacement;
+            return replacement;
+        }
+    }
+
+    private static bool IsLoadedInAnotherLanguage(CachedContent held, Guid languageKey) =>
+        held is { IsDefault: false, ReadByKey: false, ServedLanguageKey: { } served } && served != languageKey;
 
     // Negative cache. IsDefault marks the entry as a fallback rather than server content, so a later
     // hit reports ContentSource.Default instead of masquerading as a cache hit.
