@@ -7,7 +7,7 @@
 @* <Tharga.Blazor.StandardButton Text="@_text" Icon="@Icon" Click="@Click" /> *@
 <RadzenButton Text="@_text"
               Icon="@Icon"
-              Click="@Click"
+              Click="@OnClickAsync"
               Style="@Style"
               Disabled="@Disabled"
               IsBusy="@Busy"
@@ -41,8 +41,9 @@
     [Parameter]
     public string Icon { get; set; }
 
+    /// <summary>Invoked when the button is clicked. The component that hosts the button renders after it.</summary>
     [Parameter]
-    public Func<Task> Click { get; set; }
+    public EventCallback Click { get; set; }
 
     [Parameter]
     public string Style{ get; set; }
@@ -107,5 +108,7 @@
             ? null
             : new Dictionary<string, object> { ["title"] = tooltip };
     }
+
+    private Task OnClickAsync() => Click.InvokeAsync();
 
 }

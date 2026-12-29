@@ -152,7 +152,7 @@ Renders a Radzen button with managed text — and, optionally, a managed hover t
 | `Icon` | Radzen icon name. |
 | `TooltipKey` | Optional content key resolved into the button's `title` attribute. |
 | `DefaultTooltip` | Optional fallback tooltip text. Set without `TooltipKey` for a static, non-localised tooltip. |
-| `Click` | Async click handler (`Func<Task>`). |
+| `Click` | Click handler (`EventCallback`). The page that hosts the button renders after it. |
 | `Style` | Custom CSS styles. |
 | `Disabled` | Disables the button (mirrors `RadzenButton.Disabled`). |
 | `Busy` | Shows an in-button spinner and blocks clicks while set (mirrors `RadzenButton.IsBusy`). Set it around a slow async `Click` for feedback and double-click protection. |
@@ -184,9 +184,9 @@ Wraps `RadzenSplitButton` with managed text on both the primary button and every
 |-----------|-------------|
 | `TextKey` / `DefaultText` | Content key + fallback for the primary button label. |
 | `Icon` | Radzen icon name for the primary button. |
-| `Click` | Async handler for the primary button (`Func<Task>`). |
+| `Click` | Handler for the primary button (`EventCallback`). The page that hosts the button renders after it. |
 | `Items` | The drop-down items (`Quilt4SplitButtonItem`): each has `TextKey` / `DefaultText` (localized label), `Value`, `Icon`, `Disabled`. |
-| `ItemClick` | Async handler invoked with the chosen item's `Value` (`Func<string, Task>`). |
+| `ItemClick` | Handler invoked with the chosen item's `Value` (`EventCallback<string>`). |
 | `Disabled` | Disables the whole split button. |
 | `Busy` / `BusyTextKey` / `DefaultBusyText` | In-button spinner + optional localized busy label (as `Quilt4Button`). |
 | `Style` | Custom CSS styles. |
