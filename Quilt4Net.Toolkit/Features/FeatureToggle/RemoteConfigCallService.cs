@@ -121,11 +121,7 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IConfiguratio
             // Errors / warnings / actual value changes still log at their original levels.
             if (!needRefresh)
             {
-                // A negative-cache entry carries no server value, so it resolves to the caller's
-                // fallback — reported as Fallback rather than Cache, or a pinned value would read as
-                // a genuine cache hit from the second call onwards.
-                var source = cached.Value == null ? ConfigurationSource.Fallback : ConfigurationSource.Cache;
-                return Resolved(key, ValueOrDefault(cached.Value, defaultValue), source, source == ConfigurationSource.Fallback, sw);
+                return ResolvedFromCache(key, defaultValue, cached, sw);
             }
 
             // Stale-while-revalidate: if we have a stale cached value, return it immediately
@@ -210,8 +206,10 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IConfiguratio
             if (!response.IsSuccessStatusCode)
             {
                 await LogNonSuccessAsync(key, response, background: false);
-                CacheFailure(cacheKey, effectiveApplication, null, RetryAfterPolicy.Of(response));
-                return Resolved(key, defaultValue, ConfigurationSource.Fallback, true, sw);
+
+                // A refusal is a choice or a missing scope, not a passing fault, so it does not keep the old value.
+                var lastKnown = response.StatusCode == HttpStatusCode.Forbidden ? null : _localCache.GetValueOrDefault(cacheKey);
+                return ResolvedFromCache(key, defaultValue, CacheFailure(cacheKey, effectiveApplication, lastKnown, RetryAfterPolicy.Of(response)), sw);
             }
 
             var result = await response.Content.ReadFromJsonAsync<FeatureToggleResponse>(cancellationToken: cts.Token);
@@ -226,17 +224,28 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IConfiguratio
         }
         catch (OperationCanceledException)
         {
-            _logger.LogWarning("HTTP request timed out for configuration '{Key}' after {Timeout}ms. Using default value.",
+            _logger.LogWarning("HTTP request timed out for configuration '{Key}' after {Timeout}ms. Using the last known value, or the default when there is none.",
                 key, _options.HttpTimeout.TotalMilliseconds);
-            CacheFailure(cacheKey, effectiveApplication, null);
-            return Resolved(key, defaultValue, ConfigurationSource.Fallback, true, sw);
+            return ResolvedFromCache(key, defaultValue, CacheFailure(cacheKey, effectiveApplication, _localCache.GetValueOrDefault(cacheKey)), sw);
         }
         catch (Exception e)
         {
-            _logger.LogError(e, "{Message} Using default for key {Key}.", e.Message, key);
-            CacheFailure(cacheKey, effectiveApplication, null);
-            return Resolved(key, defaultValue, ConfigurationSource.Fallback, true, sw);
+            _logger.LogError(e, "{Message} Using the last known value, or the default when there is none, for key {Key}.", e.Message, key);
+            return ResolvedFromCache(key, defaultValue, CacheFailure(cacheKey, effectiveApplication, _localCache.GetValueOrDefault(cacheKey)), sw);
         }
+    }
+
+    /// <summary>
+    /// The answer an entry in memory gives. Without a server value it is the caller's default, reported as
+    /// Fallback, or a pinned value would read as a cache hit. A server value kept after a failed read is
+    /// stale for as long as the failure is held.
+    /// </summary>
+    private ConfigurationResult<T> ResolvedFromCache<T>(string key, T defaultValue, CachedValue held, Stopwatch sw)
+    {
+        var source = held.Value == null ? ConfigurationSource.Fallback
+            : held.FromServer ? ConfigurationSource.Cache
+            : ConfigurationSource.StaleCache;
+        return Resolved(key, ValueOrDefault(held.Value, defaultValue), source, source != ConfigurationSource.Cache, sw);
     }
 
     private void StartBackgroundRefresh<T>(string key, string cacheKey, T defaultValue, TimeSpan? ttl, string effectiveApplication)
@@ -792,7 +801,8 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IConfiguratio
     /// A <c>429</c>'s <c>Retry-After</c>, which wins over the local back-off: the server stating when
     /// it will be ready beats any client-side guess, in both directions.
     /// </param>
-    private void CacheFailure(string cacheKey, string application, CachedValue stale, TimeSpan? overrideDuration = null)
+    /// <returns>What the cache now holds for the key.</returns>
+    private CachedValue CacheFailure(string cacheKey, string application, CachedValue stale, TimeSpan? overrideDuration = null)
     {
         var duration = overrideDuration
                        ?? _failureBackoff.Next(cacheKey, _options.FailureCacheDuration, _options.MaxFailureCacheDuration);
@@ -800,7 +810,7 @@ internal class RemoteConfigCallService : IRemoteConfigCallService, IConfiguratio
         var failure = new CachedValue(application ?? string.Empty, stale?.Value, now.Add(duration), stale?.ResolvedUtc, false);
 
         // A push can have delivered the value while the failing read was on its way.
-        _localCache.AddOrUpdate(cacheKey, failure, (_, existing) => existing.FromServer && existing.ValidTo > now ? existing : failure);
+        return _localCache.AddOrUpdate(cacheKey, failure, (_, existing) => existing.FromServer && existing.ValidTo > now ? existing : failure);
     }
 
     private static string BuildKey(FeatureToggleRequest request)
