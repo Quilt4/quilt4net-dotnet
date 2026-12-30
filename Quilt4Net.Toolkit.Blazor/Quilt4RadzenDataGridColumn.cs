@@ -27,6 +27,7 @@ public class Quilt4RadzenDataGridColumn<TItem> : RadzenDataGridColumn<TItem>, ID
 {
     private ContentFollower _follower;
     private bool _callerSetsPickerTitle;
+    private bool _reading;
 
     [Inject] private IServiceProvider ServiceProvider { get; set; }
 
@@ -70,6 +71,16 @@ public class Quilt4RadzenDataGridColumn<TItem> : RadzenDataGridColumn<TItem>, ID
         // would now outlast every re-render.
         _follower = new ContentFollower(ServiceProvider, () => [TitleKey], () => _ = InvokeAsync(ReadAgainAsync));
 
+        var reading = ReadFirstAsync();
+        var gridIsDrawn = !reading.IsCompleted;
+        await reading;
+        if (gridIsDrawn) await RenderGridAsync();
+    }
+
+    private async Task ReadFirstAsync()
+    {
+        await LanguageStateService.WaitUntilSettledAsync();
+        _reading = true;
         await LoadContentAsync();
     }
 
@@ -91,11 +102,14 @@ public class Quilt4RadzenDataGridColumn<TItem> : RadzenDataGridColumn<TItem>, ID
     // `IDisposable` — so this runs, then hands off to Radzen's own de-registration.
     private async Task ReadAgainAsync()
     {
-        await LoadContentAsync();
+        if (!_reading) return;
 
-        // The grid draws the title. An event callback renders its receiver, without loading the data again.
-        if (Grid != null) await EventCallback.Factory.Create(Grid, () => { }).InvokeAsync();
+        await LoadContentAsync();
+        await RenderGridAsync();
     }
+
+    // The grid draws the title. An event callback renders its receiver, without loading the data again.
+    private Task RenderGridAsync() => Grid == null ? Task.CompletedTask : EventCallback.Factory.Create(Grid, () => { }).InvokeAsync();
 
     void IDisposable.Dispose()
     {

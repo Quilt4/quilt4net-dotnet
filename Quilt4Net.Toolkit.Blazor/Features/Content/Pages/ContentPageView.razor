@@ -63,6 +63,8 @@ else
     protected override async Task OnInitializedAsync()
     {
         LanguageStateService.LanguageChangedEvent += OnLanguageChanged;
+        await LanguageStateService.WaitUntilSettledAsync();
+        _reading = true;
         await LoadAsync();
     }
 
@@ -79,11 +81,9 @@ else
         }
     }
 
-    private async void OnLanguageChanged(object sender, EventArgs e)
-    {
-        await LoadAsync();
-        await InvokeAsync(StateHasChanged);
-    }
+    private void OnLanguageChanged(object sender, EventArgs e) => _ = InvokeAsync(() => _reading ? LoadAsync() : Task.CompletedTask);
+
+    private bool _reading;
 
     private async Task LoadAsync()
     {

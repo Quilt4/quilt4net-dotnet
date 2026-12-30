@@ -13,6 +13,17 @@ public interface ILanguageStateService
     Task<Language[]> ReloadAsync();
 
     /// <summary>
+    /// Completes when the selected language is final: the languages are loaded and the user's stored choice, if
+    /// there is one, is selected. Await it before reading a text that is kept as a string. A later change
+    /// raises <see cref="LanguageChangedEvent"/>.
+    /// </summary>
+    /// <remarks>
+    /// It also completes when the languages could not be loaded. A default interface member, so a host with its
+    /// own implementation keeps compiling; that one counts as settled from the start.
+    /// </remarks>
+    Task WhenSettledAsync() => Task.CompletedTask;
+
+    /// <summary>
     /// Select the language whose <see cref="Language.Code"/> matches <paramref name="code"/>
     /// (case-insensitive). Returns <c>false</c> and leaves <see cref="Selected"/> untouched when the
     /// team has no language with that code.

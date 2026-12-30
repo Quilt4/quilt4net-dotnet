@@ -87,20 +87,18 @@ else
         // recovers without the user manually reloading. The tree endpoint is cheap and the menu
         // changes rarely, so the every-navigation cost is negligible vs. the UX win.
         NavigationManager.LocationChanged += OnLocationChanged;
+        await LanguageStateService.WaitUntilSettledAsync();
+        _reading = true;
         await LoadAsync();
     }
 
-    private async void OnLanguageChanged(object sender, EventArgs e)
-    {
-        await LoadAsync();
-        await InvokeAsync(StateHasChanged);
-    }
+    private void OnLanguageChanged(object sender, EventArgs e) => ReadAgain();
 
-    private async void OnLocationChanged(object sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
-    {
-        await LoadAsync();
-        await InvokeAsync(StateHasChanged);
-    }
+    private void OnLocationChanged(object sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => ReadAgain();
+
+    private void ReadAgain() => _ = InvokeAsync(() => _reading ? LoadAsync() : Task.CompletedTask);
+
+    private bool _reading;
 
     private async Task LoadAsync()
     {
