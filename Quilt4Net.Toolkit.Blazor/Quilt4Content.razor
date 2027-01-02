@@ -30,6 +30,7 @@
     private string _edit = "";
     private bool _showSource;
     private ContentResult _response;
+    private bool _read;
 
     // Edit mode wins when both are on — it carries the click-to-edit cursor affordance. Source mode
     // is read-only annotation, so it yields.
@@ -74,6 +75,7 @@
         //NOTE: Provide empty string as default here, because default needs to be loaded after render. (null would give an answer that we do not want.)
         _response = await ContentService.GetContentResultAsync(Key, "", LanguageStateService.Selected?.Key ?? Guid.Empty, null);
         if (_response?.Success == true) _content = _response.Value;
+        _read = true;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -85,7 +87,8 @@
             _mod = await JsRuntime.InvokeAsync<IJSObjectReference>("import", dataUrl);
         }
 
-        if (string.IsNullOrEmpty(_content) && _mod is not null)
+        // Until the content is read, an empty value says nothing about whether the key has one.
+        if (_read && string.IsNullOrEmpty(_content) && _mod is not null)
         {
             if (ChildContent is null)
             {

@@ -784,6 +784,35 @@ Prefer `Code` over the alternatives:
 whose code could not be determined keeps it `null` rather than being given a guess. `SelectByCode`
 never matches a language with no code.
 
+The user's stored choice is restored from the browser after the page has started. `await LanguageState.WhenSettledAsync()`
+completes when the selected language is final; the content components and `IQuilt4ContentService` already wait for it,
+for at most two seconds. `LanguageChangedEvent` and `LanguageLoadedEvent` are raised on the final selection only.
+
+A language selected in code while the languages are still loading wins over the stored one. While a page is
+prerendered there is no browser to ask, so the prerendered page is in the default language.
+
+### Text kept as a string
+
+A `Placeholder`, an `aria-label` or a dialog message has to be a string, and a string does not follow a change of
+language. Inherit `ContentComponentBase`, which reads the text once the language is known, and again when the language
+or one of the keys changes:
+
+```razor
+@inherits ContentComponentBase
+@inject IQuilt4ContentService Content
+
+<input placeholder="@_placeholder" />
+
+@code {
+    private string _placeholder;
+
+    protected override IEnumerable<string> ContentKeys => ["search.placeholder"];
+
+    protected override async Task LoadContentAsync()
+        => _placeholder = await Content.GetAsync("search.placeholder", "Search");
+}
+```
+
 ### Developer mode
 
 When developer mode is enabled, **two** extra languages appear in the selector. Enable it from

@@ -172,9 +172,9 @@ public record RoadmapItemResponse
 
     /// <summary>
     /// Where the issue stands in the team's one automatic order over every open issue, 1 being the
-    /// one to pick up first: blockers before what they block, then band, importance and effort. The
-    /// same number the issue list and the board show. <c>null</c> for a finished issue, and from a
-    /// server that predates the field.
+    /// one to pick up first: started work before the rest, the furthest along first, then band,
+    /// importance and effort, with a blocker moved up above what it blocks. The same number the issue
+    /// list and the board show. <c>null</c> for a finished issue, and from a server that predates the field.
     /// </summary>
     public int? Position { get; init; }
 

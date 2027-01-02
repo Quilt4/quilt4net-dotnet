@@ -7,6 +7,7 @@ Blazor components in `Quilt4Net.Toolkit.Blazor` for rendering content managed at
 
 Every component below:
 
+- Waits until the user's stored language is selected before it reads its text the first time, for at most two seconds, and shows nothing meanwhile.
 - Subscribes to `ILanguageStateService.LanguageChangedEvent` so the resolved text re-renders live on language switch.
 - Falls back to the supplied default on miss / empty value / lookup failure — never throws.
 - Follows the same naming: `{Property}Key` for the content key, `Default{Property}` for the fallback.
