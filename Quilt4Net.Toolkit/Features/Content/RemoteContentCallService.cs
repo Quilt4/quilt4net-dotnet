@@ -44,6 +44,23 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
     /// <summary>The bulk loads on their way.</summary>
     private readonly ConcurrentDictionary<(string Application, Guid LanguageKey), Task> _loads = new();
 
+    /// <summary>The application and language pairs whose last bulk load failed.</summary>
+    private readonly ConcurrentDictionary<(string Application, Guid LanguageKey), FailedLoad> _failedLoads = new();
+
+    /// <summary>
+    /// How long the texts held are left alone while the bulk load keeps failing. After that they are read key by
+    /// key again, in case only the bulk endpoint is out of order.
+    /// </summary>
+    internal TimeSpan BulkOnlyLimit { get; set; } = TimeSpan.FromMinutes(15);
+
+    private sealed record FailedLoad(DateTime SinceUtc, int Failures, DateTime RetryAt);
+
+    /// <summary>Keys whose answer came after the caller stopped waiting, about to be told of.</summary>
+    private readonly Dictionary<(string Application, Guid LanguageKey), HashSet<string>> _lateKeys = new();
+
+    /// <summary>How long late answers are collected before they are told of.</summary>
+    private static readonly TimeSpan LateAnswerWindow = TimeSpan.FromMilliseconds(50);
+
     /// <summary>When a key was removed, so that an answer read before that does not bring it back.</summary>
     private readonly Dictionary<string, DateTime> _removed = new();
 
@@ -191,6 +208,14 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
                 return Result(cached.Value ?? defaultValue, true, source, cached.IsDefault, cached);
             }
 
+            // The last bulk load failed. One more of those brings everything up to date, where a call per
+            // key would only add to the load of a server that is slow already.
+            if (RetryBulkLoad(effectiveApplication, languageKey) && cached is { IsDefault: false } && _contentOptions.StaleWhileRevalidate)
+            {
+                LogResolved(key, languageKey, effectiveApplication, sw.ElapsedMilliseconds, ContentSource.StaleCache, stale: true);
+                return Result(cached.Value ?? defaultValue, true, ContentSource.StaleCache, true, cached);
+            }
+
             // Stale-while-revalidate: return stale value immediately, refresh in background.
             // Disabled via options → fall through to a synchronous fetch so the caller gets a fresh value.
             if (cached != null && _contentOptions.StaleWhileRevalidate)
@@ -217,17 +242,13 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
                 if (winner != fetch)
                 {
                     // The fetch is deliberately left running: it still materializes the key and fills
-                    // the cache, so the next render is correct. Faults are observed rather than
-                    // dropped, otherwise a failure here surfaces later as an unrelated
-                    // UnobservedTaskException.
-                    _ = fetch.ContinueWith(
-                        t => _logger.LogDebug(t.Exception, "Background materialization of '{Key}' failed after the caller had already been served its default.", key),
-                        CancellationToken.None,
-                        TaskContinuationOptions.OnlyOnFaulted,
-                        TaskScheduler.Default);
+                    // the cache, and a page that is open is told when the text is another than it got.
+                    var shown = cached?.Value ?? fallbackValue;
+                    _ = TellWhenAnsweredAsync(fetch, key, languageKey, effectiveApplication, shown);
 
-                    LogResolved(key, languageKey, effectiveApplication, sw.ElapsedMilliseconds, ContentSource.Default, stale: true);
-                    return Result(fallbackValue, true, ContentSource.Default, true);
+                    var source = cached is { IsDefault: false } ? ContentSource.StaleCache : ContentSource.Default;
+                    LogResolved(key, languageKey, effectiveApplication, sw.ElapsedMilliseconds, source, stale: true);
+                    return Result(shown, true, source, true, cached);
                 }
             }
 
@@ -242,6 +263,40 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
             var source = stale is { IsDefault: false } ? ContentSource.StaleCache : ContentSource.Default;
             LogResolved(key, languageKey, effectiveApplication, sw.ElapsedMilliseconds, source, stale: true);
             return Result(staleValue, false, source, true);
+        }
+    }
+
+    /// <summary>Waits for an answer nobody waits for any more, and tells those who show another text.</summary>
+    private async Task TellWhenAnsweredAsync(Task<ContentResult> fetch, string key, Guid languageKey, string application, string shown)
+    {
+        try
+        {
+            var result = await fetch;
+            if (!result.Success || result.Value == shown) return;
+
+            // Answers to the keys of one page arrive at about the same time. They are told of together, so that
+            // a component with many keys reads them again once.
+            var set = (application ?? string.Empty, languageKey);
+            lock (_lateKeys)
+            {
+                if (_lateKeys.TryGetValue(set, out var waiting))
+                {
+                    waiting.Add(key);
+                    return;
+                }
+
+                _lateKeys[set] = [key];
+            }
+
+            await Task.Delay(LateAnswerWindow);
+
+            HashSet<string> keys;
+            lock (_lateKeys) _lateKeys.Remove(set, out keys);
+            _delivery.Changed(set.Item1, languageKey, keys);
+        }
+        catch (Exception e)
+        {
+            _logger.LogDebug(e, "The late answer for '{Key}' could not be passed on.", key);
         }
     }
 
@@ -310,6 +365,16 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
             _logger.LogError(e, e.Message);
             throw;
         }
+    }
+
+    public async Task<ContentResult> RegisterDefaultAsync(string key, string defaultValue, Guid languageKey, ContentFormat contentType, string application = null)
+    {
+        if (Language.IsPseudo(languageKey) || string.IsNullOrEmpty(_contentOptions.ApiKey)) return Result(defaultValue, false, ContentSource.NoApiKey, true);
+
+        // A read that carries the default, past the cache. The server stores the default when there is no text
+        // for the key, and otherwise answers with the text it has.
+        var effectiveApplication = ResolveApplication(application);
+        return await FetchContentWithTimeout(key, BuildCacheKey(key, languageKey, effectiveApplication), defaultValue, languageKey, contentType, Stopwatch.StartNew(), effectiveApplication);
     }
 
     public async Task<Language[]> GetLanguagesAsync(bool forceReload)
@@ -389,7 +454,8 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
         // user picked at runtime is warmed once and then, in the warm-up's own words, "left to
         // expire into per-key fetching from then on" — which is exactly the case a view resolving
         // 40 keys lands in. Best-effort: if it fails, every key below simply takes the normal path.
-        if (!_warmedLanguages.ContainsKey(languageKey) && !Language.IsPseudo(languageKey))
+        // One that has just failed is retried in the background by the reads below, and not waited for here.
+        if (!_warmedLanguages.ContainsKey(languageKey) && !Language.IsPseudo(languageKey) && !_failedLoads.ContainsKey((effectiveApplication ?? string.Empty, languageKey)))
         {
             await WarmCacheAsync(languageKey, application);
         }
@@ -469,6 +535,38 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
         }
     }
 
+    /// <summary>Remembers a failed bulk load, and returns how long to wait before the next one.</summary>
+    private TimeSpan LoadFailed(string application, Guid languageKey, TimeSpan? retryAfter = null)
+    {
+        var now = DateTime.UtcNow;
+        TimeSpan Wait(int failures) => retryAfter ?? FailureBackoff.Compute(failures, _contentOptions.FailureCacheDuration, _contentOptions.MaxFailureCacheDuration);
+        var failed = _failedLoads.AddOrUpdate((application, languageKey),
+            _ => new FailedLoad(now, 1, now.Add(Wait(1))),
+            (_, last) => new FailedLoad(last.SinceUtc, last.Failures + 1, now.Add(Wait(last.Failures + 1))));
+        return failed.RetryAt - now;
+    }
+
+    /// <summary>
+    /// Starts the next attempt at a bulk load that failed, when it is due. Returns whether the texts held are to
+    /// be left to it, and not read key by key.
+    /// </summary>
+    private bool RetryBulkLoad(string application, Guid languageKey)
+    {
+        var set = (application ?? string.Empty, languageKey);
+        if (!_failedLoads.TryGetValue(set, out var failed)) return false;
+
+        var now = DateTime.UtcNow;
+
+        // Every read of a page comes here at the same time. The one that moves the mark makes the attempt, whose
+        // outcome sets or removes it.
+        if (now >= failed.RetryAt && _failedLoads.TryUpdate(set, failed with { RetryAt = DateTime.MaxValue }, failed))
+        {
+            _ = Task.Run(() => LoadAsync(languageKey, application));
+        }
+
+        return now - failed.SinceUtc < BulkOnlyLimit;
+    }
+
     /// <summary>
     /// <paramref name="isRetry"/> stops a rate-limited warm-up retrying itself more than once: a
     /// second rejection falls through to the ordinary failure path rather than looping against a
@@ -491,6 +589,7 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
             {
                 const string problem = "The server has no bulk content endpoint; values load one at a time.";
                 RecordWarmUp(languageKey, 0, problem);
+                _failedLoads.TryRemove((effectiveApplication, languageKey), out _);
                 _logger.LogInformation("Content warm-up endpoint unavailable (404) for application '{Application}' in environment '{Environment}', language '{LanguageKey}'. Server predates bulk content; falling back to per-key fetching.",
                     effectiveApplication, _environmentName.Name, languageKey);
                 return problem;
@@ -514,6 +613,7 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
 
                 const string problem = "Rate limited by the server; left to the next reload.";
                 RecordWarmUp(languageKey, 0, problem);
+                LoadFailed(effectiveApplication, languageKey, retryAfter);
                 _logger.LogWarning("Content warm-up rate limited (429) for application '{Application}', language '{LanguageKey}'. Retry-After was {RetryAfter}; leaving it to the next periodic re-warm.",
                     effectiveApplication, languageKey, retryAfter?.ToString() ?? "absent");
                 return problem;
@@ -528,13 +628,18 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
                 var body = await ReadErrorBodyAsync(response, cts.Token);
                 var problem = $"{(int)response.StatusCode} {response.ReasonPhrase}. {body}".Trim();
                 RecordWarmUp(languageKey, 0, problem);
-                _logger.LogWarning("Content warm-up failed for application '{Application}' in environment '{Environment}', language '{LanguageKey}'. Response was {StatusCode} {ReasonPhrase}. {Body}Falling back to per-key fetching.",
-                    effectiveApplication, _environmentName.Name, languageKey, response.StatusCode, response.ReasonPhrase, body);
+                var retryIn = LoadFailed(effectiveApplication, languageKey, RetryAfterPolicy.Of(response));
+                _logger.LogWarning("Content warm-up failed for application '{Application}' in environment '{Environment}', language '{LanguageKey}'. Response was {StatusCode} {ReasonPhrase}. {Body}Texts already loaded are kept. Trying again in {RetryIn}.",
+                    effectiveApplication, _environmentName.Name, languageKey, response.StatusCode, response.ReasonPhrase, body, retryIn);
                 return problem;
             }
 
             var result = await response.Content.ReadFromJsonAsync<GetAllContentResponse>(cancellationToken: cts.Token);
-            if (result?.Items == null) return "The server answered without content.";
+            if (result?.Items == null)
+            {
+                LoadFailed(effectiveApplication, languageKey);
+                return "The server answered without content.";
+            }
 
             var ttl = result.ValidTo - DateTime.UtcNow;
             var changed = Take(effectiveApplication, languageKey, result.Items, result.ValidTo, result.ResolvedUtc, out var kept);
@@ -549,6 +654,7 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
             // runtime — the user switching to Swedish — must keep being re-warmed, or it is exactly
             // the per-key fan-out this removes, just narrower.
             _warmedLanguages[languageKey] = 0;
+            _failedLoads.TryRemove((effectiveApplication, languageKey), out _);
             RecordWarmUp(languageKey, result.Items.Length, null);
             if (ttl > TimeSpan.Zero) Interlocked.Exchange(ref _observedContentTtlTicks, ttl.Ticks);
 
@@ -561,15 +667,17 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
         {
             var problem = $"Timed out after {_contentOptions.HttpTimeout.TotalSeconds:0.#} s.";
             RecordWarmUp(languageKey, 0, problem);
-            _logger.LogWarning("Content warm-up timed out after {Timeout}ms for application '{Application}' in environment '{Environment}', language '{LanguageKey}'. Falling back to per-key fetching.",
-                _contentOptions.HttpTimeout.TotalMilliseconds, effectiveApplication, _environmentName.Name, languageKey);
+            var retryIn = LoadFailed(effectiveApplication, languageKey);
+            _logger.LogWarning("Content warm-up timed out after {Timeout}ms for application '{Application}' in environment '{Environment}', language '{LanguageKey}'. Texts already loaded are kept. Trying again in {RetryIn}.",
+                _contentOptions.HttpTimeout.TotalMilliseconds, effectiveApplication, _environmentName.Name, languageKey, retryIn);
             return problem;
         }
         catch (Exception e)
         {
             RecordWarmUp(languageKey, 0, e.Message);
-            _logger.LogError(e, "Content warm-up failed for application '{Application}' in environment '{Environment}', language '{LanguageKey}': {Message} Falling back to per-key fetching.",
-                effectiveApplication, _environmentName.Name, languageKey, e.Message);
+            var retryIn = LoadFailed(effectiveApplication, languageKey);
+            _logger.LogError(e, "Content warm-up failed for application '{Application}' in environment '{Environment}', language '{LanguageKey}': {Message} Texts already loaded are kept. Trying again in {RetryIn}.",
+                effectiveApplication, _environmentName.Name, languageKey, e.Message, retryIn);
             return e.Message;
         }
     }
@@ -859,9 +967,7 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
                 // content, so overwriting a good Swedish value with the English default would make
                 // backpressure look like a translation regression — the half-translated page in
                 // Toolkit issue #172. The other failure branches keep the same preference.
-                var fallbackValue = _localCache.TryGetValue(cacheKey, out var cachedOnFailure)
-                    ? cachedOnFailure.Value
-                    : localFallback;
+                var fallbackValue = HeldTextOr(cacheKey, localFallback);
 
                 // Negative-cache either way so the key isn't re-requested (and re-logged) every
                 // render — but for the content lifetime when the server answered 404, and only for
@@ -897,20 +1003,22 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
         }
         catch (OperationCanceledException)
         {
-            _logger.LogWarning("HTTP request timed out for content '{Key}' after {Timeout}ms. Using default value.",
+            _logger.LogWarning("HTTP request timed out for content '{Key}' after {Timeout}ms. Using the held or default value.",
                 key, _contentOptions.HttpTimeout.TotalMilliseconds);
-            CacheFailure(cacheKey, localFallback);
+            var shown = HeldTextOr(cacheKey, localFallback);
+            CacheFailure(cacheKey, shown);
             if (ArrivedMeanwhile(cacheKey) is { } arrived) return Result(arrived.Value ?? defaultValue, true, ContentSource.Cache, false, arrived);
             LogResolved(key, languageKey, effectiveApplication, sw.ElapsedMilliseconds, ContentSource.Default, stale: true);
-            return Result(localFallback, false, ContentSource.Default, true);
+            return Result(shown, false, ContentSource.Default, true);
         }
         catch (Exception e)
         {
-            _logger.LogError(e, "{Message} Using default for content key {Key}.", e.Message, key);
-            CacheFailure(cacheKey, localFallback);
+            _logger.LogError(e, "{Message} Using the held or default value for content key {Key}.", e.Message, key);
+            var shown = HeldTextOr(cacheKey, localFallback);
+            CacheFailure(cacheKey, shown);
             if (ArrivedMeanwhile(cacheKey) is { } arrived) return Result(arrived.Value ?? defaultValue, true, ContentSource.Cache, false, arrived);
             LogResolved(key, languageKey, effectiveApplication, sw.ElapsedMilliseconds, ContentSource.Default, stale: true);
-            return Result(localFallback, false, ContentSource.Default, true);
+            return Result(shown, false, ContentSource.Default, true);
         }
     }
 
@@ -1119,6 +1227,9 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
             return replacement;
         }
     }
+
+    /// <summary>The text held for a key, however old. A failed read says nothing about the text.</summary>
+    private string HeldTextOr(string cacheKey, string fallback) => _localCache.TryGetValue(cacheKey, out var held) ? held.Value ?? fallback : fallback;
 
     private static bool IsLoadedInAnotherLanguage(CachedContent held, Guid languageKey) =>
         held is { IsDefault: false, ReadByKey: false, ServedLanguageKey: { } served } && served != languageKey;

@@ -58,6 +58,12 @@ internal sealed class ContentDeliveryService : IContentDeliveryService
         lock (_lock) _status = _status with { LastReceivedUtc = DateTime.UtcNow };
 
         StatusChanged?.Invoke(this, EventArgs.Empty);
+        Changed(application, languageKey, changedKeys);
+    }
+
+    /// <summary>Tells that texts are other than before, without counting as something the server sent on its own.</summary>
+    internal void Changed(string application, Guid languageKey, IReadOnlySet<string> changedKeys)
+    {
         if (changedKeys.Count > 0) ContentChanged?.Invoke(this, new ContentChangedEventArgs(application, languageKey, changedKeys));
     }
 }

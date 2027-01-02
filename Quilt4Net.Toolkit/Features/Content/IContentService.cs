@@ -53,5 +53,21 @@ public interface IContentService
     }
 
     Task SetContentAsync(string key, string value, Guid languageKey, ContentFormat contentType, string application = null);
+
+    /// <summary>
+    /// Registers the default text of a key that has no content, and returns the text to show: the one the
+    /// server holds, or the default. Unlike <see cref="SetContentAsync"/> it never replaces a text.
+    /// </summary>
+    /// <remarks>
+    /// A default implementation is provided so adding this member does not break existing implementers of
+    /// this interface. It writes the text, as <see cref="SetContentAsync"/> does; the built-in implementation
+    /// asks the server to keep what is there.
+    /// </remarks>
+    async Task<ContentResult> RegisterDefaultAsync(string key, string defaultValue, Guid languageKey, ContentFormat contentType, string application = null)
+    {
+        await SetContentAsync(key, defaultValue, Guid.Empty, contentType, application);
+        return new ContentResult { Value = defaultValue, Success = true, Source = ContentSource.Unknown, Stale = false };
+    }
+
     Task ClearCacheAsync();
 }

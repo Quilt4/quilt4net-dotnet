@@ -102,26 +102,41 @@
             {
                 var defaultHtml = await _mod.InvokeAsync<string>("getInnerHtml", _holder);
 
-                if (_response?.Success == true)
-                {
-                    // Auto-registering the default value is best-effort: a transient HTTP failure
-                    // (401, server unreachable, etc.) must not crash the consuming page — the
-                    // component still renders the captured default below. Reads already behave this
-                    // way; this matches them.
-                    try
-                    {
-                        await ContentService.SetContentAsync(Key, defaultHtml, Guid.Empty, ContentFormat.Html);
-                    }
-                    catch (Exception e)
-                    {
-                        Logger.LogWarning(e, "Failed to auto-register default content for key '{Key}'. Rendering fallback.", Key);
-                    }
-                }
-
                 _content = defaultHtml;
+
+                // Registered only when the server has said that the key has no text. A default that stands in
+                // for an answer that is late or failed says nothing about that; the answer itself redraws this.
+                if (_response is { Success: true, Source: not ContentSource.Default })
+                {
+                    StateHasChanged();
+                    await RegisterDefaultAsync(defaultHtml);
+                }
             }
 
             StateHasChanged();
+        }
+    }
+
+    private async Task RegisterDefaultAsync(string defaultHtml)
+    {
+        // Best-effort: a transient HTTP failure (401, server unreachable, etc.) must not crash the consuming
+        // page, which shows the default already.
+        var key = Key;
+        var response = _response;
+        try
+        {
+            var registered = await ContentService.RegisterDefaultAsync(key, defaultHtml, LanguageStateService.Selected?.Key ?? Guid.Empty, ContentFormat.Html);
+
+            // Read again meanwhile, in another language for example: that answer is the newer one.
+            if (!ReferenceEquals(response, _response) || key != Key) return;
+            if (!registered.Success || string.IsNullOrEmpty(registered.Value)) return;
+
+            _response = registered;
+            _content = registered.Value;
+        }
+        catch (Exception e)
+        {
+            Logger.LogWarning(e, "Failed to auto-register default content for key '{Key}'. Rendering fallback.", key);
         }
     }
 

@@ -50,6 +50,8 @@ HTML content. The default is provided as child content (rendered as `MarkupStrin
 </Quilt4Content>
 ```
 
+A key the server has no text for is registered with the child content, which never replaces a text the server holds.
+
 ### `<Quilt4Span>` / `<Quilt4Raw>`
 
 Plain-string variants of `Quilt4Text`. `Quilt4Span` wraps in `<span>`; `Quilt4Raw` writes the resolved string directly with no wrapper.
@@ -311,7 +313,8 @@ call per language**:
   pre-warmed), and again whenever they switch language. The cache is process-wide, so the first user
   on a language pays the one bulk call and everyone after hits the warm cache.
 - Warming is **best-effort and backward-compatible**: against a server that doesn't expose the bulk
-  endpoint (404), or on any failure/timeout, it silently falls back to the existing per-key fetching.
+  endpoint (404) it falls back to per-key fetching. After any other failure or a timeout, the texts
+  already loaded are kept, and the bulk call is retried when content is read.
 - The warm-up **repeats before the cache expires**, so the bulk path stays in use for the life of the
   process rather than only its first cache lifetime — see below.
 
