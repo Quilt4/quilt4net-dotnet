@@ -226,11 +226,12 @@ about eighteen seconds to open the first time after a release, and 106 ms every 
 
 Since the caller already holds the correct text, it no longer waits. `MaterializationWait`
 (default 200 ms) bounds the wait; past it you get your own declared default, the key still
-materializes in the background, and the next render shows the stored value.
+materializes in the background, and an open page shows the stored value when it arrives: the late
+answer raises `IContentDeliveryService.ContentChanged`, which the Blazor components follow.
 
 > ⚠️ This applies to any key not in the cache, not only to new ones — the client cannot tell them
 > apart until the server answers. For an *existing* key whose cache is cold, a slow server therefore
-> means one render of the code default before the stored value arrives. In practice the warm-up has
+> means that the code default shows until the stored value arrives. In practice the warm-up has
 > already loaded every existing key, so the cold case is close to exclusively new keys. Set
 > `MaterializationWait` to `TimeSpan.Zero` if a correct first paint matters more than a responsive
 > one.

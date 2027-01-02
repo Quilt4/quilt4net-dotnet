@@ -55,6 +55,12 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
 
     private sealed record FailedLoad(DateTime SinceUtc, int Failures, DateTime RetryAt);
 
+    /// <summary>Keys whose answer came after the caller stopped waiting, about to be told of.</summary>
+    private readonly Dictionary<(string Application, Guid LanguageKey), HashSet<string>> _lateKeys = new();
+
+    /// <summary>How long late answers are collected before they are told of.</summary>
+    private static readonly TimeSpan LateAnswerWindow = TimeSpan.FromMilliseconds(50);
+
     /// <summary>When a key was removed, so that an answer read before that does not bring it back.</summary>
     private readonly Dictionary<string, DateTime> _removed = new();
 
@@ -236,18 +242,13 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
                 if (winner != fetch)
                 {
                     // The fetch is deliberately left running: it still materializes the key and fills
-                    // the cache, so the next render is correct. Faults are observed rather than
-                    // dropped, otherwise a failure here surfaces later as an unrelated
-                    // UnobservedTaskException.
-                    _ = fetch.ContinueWith(
-                        t => _logger.LogDebug(t.Exception, "Background materialization of '{Key}' failed after the caller had already been served its default.", key),
-                        CancellationToken.None,
-                        TaskContinuationOptions.OnlyOnFaulted,
-                        TaskScheduler.Default);
+                    // the cache, and a page that is open is told when the text is another than it got.
+                    var shown = cached?.Value ?? fallbackValue;
+                    _ = TellWhenAnsweredAsync(fetch, key, languageKey, effectiveApplication, shown);
 
                     var source = cached is { IsDefault: false } ? ContentSource.StaleCache : ContentSource.Default;
                     LogResolved(key, languageKey, effectiveApplication, sw.ElapsedMilliseconds, source, stale: true);
-                    return Result(cached?.Value ?? fallbackValue, true, source, true, cached);
+                    return Result(shown, true, source, true, cached);
                 }
             }
 
@@ -262,6 +263,40 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
             var source = stale is { IsDefault: false } ? ContentSource.StaleCache : ContentSource.Default;
             LogResolved(key, languageKey, effectiveApplication, sw.ElapsedMilliseconds, source, stale: true);
             return Result(staleValue, false, source, true);
+        }
+    }
+
+    /// <summary>Waits for an answer nobody waits for any more, and tells those who show another text.</summary>
+    private async Task TellWhenAnsweredAsync(Task<ContentResult> fetch, string key, Guid languageKey, string application, string shown)
+    {
+        try
+        {
+            var result = await fetch;
+            if (!result.Success || result.Value == shown) return;
+
+            // Answers to the keys of one page arrive at about the same time. They are told of together, so that
+            // a component with many keys reads them again once.
+            var set = (application ?? string.Empty, languageKey);
+            lock (_lateKeys)
+            {
+                if (_lateKeys.TryGetValue(set, out var waiting))
+                {
+                    waiting.Add(key);
+                    return;
+                }
+
+                _lateKeys[set] = [key];
+            }
+
+            await Task.Delay(LateAnswerWindow);
+
+            HashSet<string> keys;
+            lock (_lateKeys) _lateKeys.Remove(set, out keys);
+            _delivery.Changed(set.Item1, languageKey, keys);
+        }
+        catch (Exception e)
+        {
+            _logger.LogDebug(e, "The late answer for '{Key}' could not be passed on.", key);
         }
     }
 
@@ -330,6 +365,16 @@ internal class RemoteContentCallService : IRemoteContentCallService, IContentSto
             _logger.LogError(e, e.Message);
             throw;
         }
+    }
+
+    public async Task<ContentResult> RegisterDefaultAsync(string key, string defaultValue, Guid languageKey, ContentFormat contentType, string application = null)
+    {
+        if (Language.IsPseudo(languageKey) || string.IsNullOrEmpty(_contentOptions.ApiKey)) return Result(defaultValue, false, ContentSource.NoApiKey, true);
+
+        // A read that carries the default, past the cache. The server stores the default when there is no text
+        // for the key, and otherwise answers with the text it has.
+        var effectiveApplication = ResolveApplication(application);
+        return await FetchContentWithTimeout(key, BuildCacheKey(key, languageKey, effectiveApplication), defaultValue, languageKey, contentType, Stopwatch.StartNew(), effectiveApplication);
     }
 
     public async Task<Language[]> GetLanguagesAsync(bool forceReload)

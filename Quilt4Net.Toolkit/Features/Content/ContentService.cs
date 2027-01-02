@@ -31,6 +31,11 @@ internal class ContentService : IContentService
         return _remoteContentCallService.SetContentAsync(key, value, languageKey, contentType, application);
     }
 
+    public Task<ContentResult> RegisterDefaultAsync(string key, string defaultValue, Guid languageKey, ContentFormat contentType, string application = null)
+    {
+        return _remoteContentCallService.RegisterDefaultAsync(key, defaultValue, languageKey, contentType, application);
+    }
+
     public Task ClearCacheAsync()
     {
         return _remoteContentCallService.ClearContentCacheAsync();

@@ -117,6 +117,9 @@ Renders HTML content. The default value is provided as child content.
 | `Key` | Content key. |
 | `ChildContent` | Default HTML content used when no content exists. |
 
+A key the server has no text for is registered with the child content. That never replaces a text the
+server holds, and it needs no more than `content:read`, as for the other components.
+
 #### Quilt4Span
 
 Renders plain text in a `<span>` tag.

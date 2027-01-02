@@ -50,6 +50,8 @@ HTML content. The default is provided as child content (rendered as `MarkupStrin
 </Quilt4Content>
 ```
 
+A key the server has no text for is registered with the child content, which never replaces a text the server holds.
+
 ### `<Quilt4Span>` / `<Quilt4Raw>`
 
 Plain-string variants of `Quilt4Text`. `Quilt4Span` wraps in `<span>`; `Quilt4Raw` writes the resolved string directly with no wrapper.
