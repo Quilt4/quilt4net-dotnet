@@ -359,6 +359,14 @@
     public IssueFilter Filter { get; set; }
 
     /// <summary>
+    /// Key of the project to draw, or <see cref="IssueProjects.All"/> for every project on the team.
+    /// Leave unset to draw what the connection is set to (<see cref="IssueOptions.Project"/>). Changing
+    /// it reads the map again and clears the reader's route choice, since routes differ per project.
+    /// </summary>
+    [Parameter]
+    public string Project { get; set; }
+
+    /// <summary>
     /// Which arrangement to draw. Bind it (<c>@@bind-View</c>) to remember the reader's choice; left
     /// unbound, the component keeps it for as long as it lives.
     /// </summary>
@@ -414,6 +422,7 @@
     // the reader's choice through a parent re-render instead of snapping back to the default.
     private RoadmapView? _viewParameter;
     private bool? _hideUnlinkedParameter;
+    private string _projectParameter;
 
     protected override void OnParametersSet()
     {
@@ -586,8 +595,21 @@
 
     protected override async Task OnInitializedAsync()
     {
+        _projectParameter = Project;
         await ReloadAsync();
         await base.OnInitializedAsync();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_projectParameter != Project)
+        {
+            _projectParameter = Project;
+            _routeChoice = [];
+            await ReloadAsync();
+        }
+
+        await base.OnParametersSetAsync();
     }
 
     /// <summary>
@@ -596,10 +618,15 @@
     /// </summary>
     public async Task ReloadAsync()
     {
+        var project = Project;
         try
         {
             _loadFailure = null;
-            var roadmap = await IssueService.GetRoadmapAsync();
+            var roadmap = string.IsNullOrWhiteSpace(project)
+                ? await IssueService.GetRoadmapAsync()
+                : await IssueService.GetRoadmapForProjectAsync(project);
+            if (project != Project) return;
+
             _generatedUtc = roadmap.GeneratedUtc;
             _unroutedCount = roadmap.UnroutedCount;
             _hiddenCount = roadmap.HiddenCount;
@@ -608,6 +635,8 @@
         }
         catch (IssueServiceException e)
         {
+            if (project != Project) return;
+
             _loadFailure = e.Message;
         }
 

@@ -28,8 +28,8 @@ public record UpdateIssueRequest
     public string Content { get; init; }
 
     /// <summary>
-    /// The plan, as markdown. <b>The one exception to replace semantics:</b> <c>null</c> leaves the
-    /// stored plan as it is, and an empty string clears it.
+    /// The plan, as markdown. <b>An exception to replace semantics</b>, like <see cref="Project"/>:
+    /// <c>null</c> leaves the stored plan as it is, and an empty string clears it.
     /// </summary>
     /// <remarks>
     /// The plan was added after this contract shipped, so a client built before it cannot send one.
@@ -41,6 +41,13 @@ public record UpdateIssueRequest
 
     /// <summary>Route (roadmap lane). Cleared when omitted, which takes the issue off the map.</summary>
     public string Route { get; init; }
+
+    /// <summary>
+    /// Key of the project to move the issue to. <b>An exception to replace semantics</b>, for the reason
+    /// given on <see cref="Plan"/>: <c>null</c> or empty leaves the issue in the project it is in. There
+    /// is nothing to clear, since every issue belongs to a project. The number does not change.
+    /// </summary>
+    public string Project { get; init; }
 
     /// <summary>Order-axis band. Defaults to <see cref="RoadmapBand.Later"/>.</summary>
     public RoadmapBand Band { get; init; } = RoadmapBand.Later;

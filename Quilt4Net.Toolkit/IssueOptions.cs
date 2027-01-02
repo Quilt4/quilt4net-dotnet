@@ -17,4 +17,12 @@ public record IssueOptions
     /// an ordinary application key will not have it.
     /// </summary>
     public string ApiKey { get; set; }
+
+    /// <summary>
+    /// Key of the project this application works in. Optional. When set, lists and the roadmap hold
+    /// only that project and new issues are created in it, unless a call names another. Calls that name
+    /// an issue by its number are not limited by it, since numbers are shared by the team. Unset means
+    /// every project on the team, and new issues in its default project.
+    /// </summary>
+    public string Project { get; set; }
 }

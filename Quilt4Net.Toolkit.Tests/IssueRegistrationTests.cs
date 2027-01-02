@@ -53,6 +53,31 @@ public class IssueRegistrationTests
     }
 
     [Fact]
+    public void A_configured_project_is_sent_with_every_call()
+    {
+        var services = new ServiceCollection();
+        services.AddQuilt4NetIssues(null, o => o.Project = "game-a");
+        services.AddQuilt4NetIssues(null, o => o.Project = "game-a");
+
+        var client = services.BuildServiceProvider().GetRequiredService<IHttpClientFactory>().CreateClient(IssueService.HttpClientName);
+
+        client.DefaultRequestHeaders.GetValues("X-Quilt4Net-Project").Should().ContainSingle().Which.Should().Be("game-a");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    public void No_project_header_is_sent_when_none_is_configured(string project)
+    {
+        var services = new ServiceCollection();
+        services.AddQuilt4NetIssues(null, o => o.Project = project);
+
+        var client = services.BuildServiceProvider().GetRequiredService<IHttpClientFactory>().CreateClient(IssueService.HttpClientName);
+
+        client.DefaultRequestHeaders.Contains("X-Quilt4Net-Project").Should().BeFalse();
+    }
+
+    [Fact]
     public void An_unparseable_address_fails_at_registration_rather_than_at_first_call()
     {
         var services = new ServiceCollection();

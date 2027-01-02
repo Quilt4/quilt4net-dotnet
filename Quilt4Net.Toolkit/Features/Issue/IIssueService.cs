@@ -6,7 +6,7 @@ namespace Quilt4Net.Toolkit.Features.Issue;
 /// <remarks>
 /// Every call is scoped to the team owning the configured API key — there is no team argument,
 /// because a team key cannot reach another team's issues. Reads need <c>issue:read</c>; writes need
-/// <c>issue:write</c>, and replacing the workflow needs <c>issue:manage</c>. Both come with an
+/// <c>issue:write</c>, and managing the workflow or the projects needs <c>issue:manage</c>. Both come with an
 /// Administrator key, or with the Issue Manager role.
 /// <para>
 /// Unlike <see cref="FeatureToggle.IRemoteConfigurationService"/>, these calls do not cache and do
@@ -16,8 +16,21 @@ namespace Quilt4Net.Toolkit.Features.Issue;
 /// </remarks>
 public interface IIssueService
 {
-    /// <summary>Lists every issue on the team.</summary>
+    /// <summary>
+    /// Lists the issues of the connection's project (<see cref="IssueOptions.Project"/>), or every issue
+    /// on the team when none is set.
+    /// </summary>
     Task<IssueResponse[]> GetAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Lists the issues of one project, whatever the connection's project is.</summary>
+    /// <param name="project">The project's key, or <see cref="IssueProjects.All"/> for every project.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <remarks>
+    /// A server that predates projects ignores the argument and returns every issue, with an empty
+    /// <see cref="IssueResponse.Project"/>.
+    /// </remarks>
+    Task<IssueResponse[]> GetForProjectAsync(string project, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException($"{GetType().Name} does not implement {nameof(GetForProjectAsync)}.");
 
     /// <summary>Reads one issue by its per-team number, or <c>null</c> when no such issue exists.</summary>
     /// <param name="number">The issue number.</param>
@@ -25,9 +38,16 @@ public interface IIssueService
     Task<IssueResponse> GetAsync(int number, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Reads the roadmap projection — lanes, bands and edges, already laid out for drawing.
+    /// Reads the roadmap projection — lanes, bands and edges, already laid out for drawing. Covers the
+    /// same issues as <see cref="GetAsync(CancellationToken)"/>.
     /// </summary>
     Task<RoadmapResponse> GetRoadmapAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Reads the roadmap projection of one project, whatever the connection's project is.</summary>
+    /// <param name="project">The project's key, or <see cref="IssueProjects.All"/> for every project.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task<RoadmapResponse> GetRoadmapForProjectAsync(string project, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException($"{GetType().Name} does not implement {nameof(GetRoadmapForProjectAsync)}.");
 
     /// <summary>Reads the team's workflow.</summary>
     Task<IssueWorkflowResponse> GetWorkflowAsync(CancellationToken cancellationToken = default);
@@ -95,4 +115,31 @@ public interface IIssueService
     /// <param name="request">The workflow to install.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     Task<IssueWorkflowResponse> SetWorkflowAsync(SetIssueWorkflowRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>Lists the team's projects in display order. Every team has at least the default one.</summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task<IssueProjectResponse[]> GetProjectsAsync(CancellationToken cancellationToken = default)
+        => throw new NotSupportedException($"{GetType().Name} does not implement {nameof(GetProjectsAsync)}.");
+
+    /// <summary>Creates a project. Needs <c>issue:manage</c>.</summary>
+    /// <param name="request">The project to create.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task<IssueProjectResponse> CreateProjectAsync(CreateIssueProjectRequest request, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException($"{GetType().Name} does not implement {nameof(CreateProjectAsync)}.");
+
+    /// <summary>Renames or reorders a project. Needs <c>issue:manage</c>.</summary>
+    /// <param name="key">The project to change.</param>
+    /// <param name="request">The new name and order.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task<IssueProjectResponse> UpdateProjectAsync(string key, UpdateIssueProjectRequest request, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException($"{GetType().Name} does not implement {nameof(UpdateProjectAsync)}.");
+
+    /// <summary>
+    /// Deletes an empty project. Rejected for the default project and for one that still holds issues,
+    /// finished ones included: move them first. Needs <c>issue:manage</c>.
+    /// </summary>
+    /// <param name="key">The project to delete.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task DeleteProjectAsync(string key, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException($"{GetType().Name} does not implement {nameof(DeleteProjectAsync)}.");
 }

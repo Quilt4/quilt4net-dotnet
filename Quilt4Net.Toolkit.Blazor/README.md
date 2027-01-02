@@ -960,6 +960,16 @@ Set `ShowHowToRead="false"` to drop the legend and the explanatory cells when th
 <IssueRoadmap ShowHowToRead="false" />
 ```
 
+### One project
+
+On a team that splits its issues into projects, name the one to draw. Without it the map follows `IssueOptions.Project`, or holds every project when that is not set either; `IssueProjects.All` asks for every project whatever the option says.
+
+```razor
+<IssueRoadmap Project="game-a" />
+```
+
+Changing `Project` reads the map again.
+
 ### Acting on an item
 
 `OnItemSelected` is raised with an issue number when its card is clicked.

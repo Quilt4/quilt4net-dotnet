@@ -164,6 +164,121 @@ public class IssueServiceTests
     }
 
     [Fact]
+    public async Task Reading_one_project_names_it_in_the_query()
+    {
+        var handler = new RecordingHandler(_ => Json("[]"));
+        var sut = CreateSut(handler);
+
+        await sut.GetForProjectAsync("game-a", TestContext.Current.CancellationToken);
+
+        handler.LastRequest.RequestUri!.PathAndQuery.Should().Be("/Api/Issue?project=game-a");
+    }
+
+    [Fact]
+    public async Task Reading_every_project_is_asked_for_by_name()
+    {
+        var handler = new RecordingHandler(_ => Json("[]"));
+        var sut = CreateSut(handler);
+
+        await sut.GetForProjectAsync(IssueProjects.All, TestContext.Current.CancellationToken);
+
+        Uri.UnescapeDataString(handler.LastRequest.RequestUri!.Query).Should().Be("?project=*");
+    }
+
+    [Fact]
+    public async Task The_roadmap_of_one_project_names_it_in_the_query()
+    {
+        var handler = new RecordingHandler(_ => Json("{\"routes\":[],\"edges\":[],\"unroutedCount\":0,\"hiddenCount\":0,\"generatedUtc\":\"2026-09-03T00:00:00Z\"}"));
+        var sut = CreateSut(handler);
+
+        await sut.GetRoadmapForProjectAsync("game-a", TestContext.Current.CancellationToken);
+
+        handler.LastRequest.RequestUri!.PathAndQuery.Should().Be("/Api/Issue/roadmap?project=game-a");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task A_project_read_without_a_project_is_refused_rather_than_read_as_everything(string project)
+    {
+        var sut = CreateSut(new RecordingHandler(_ => Json("[]")));
+
+        await FluentActions.Awaiting(() => sut.GetForProjectAsync(project)).Should().ThrowAsync<ArgumentException>();
+        await FluentActions.Awaiting(() => sut.GetRoadmapForProjectAsync(project)).Should().ThrowAsync<ArgumentException>();
+        await FluentActions.Awaiting(() => sut.DeleteProjectAsync(project)).Should().ThrowAsync<ArgumentException>();
+    }
+
+    [Fact]
+    public async Task Projects_are_managed_on_their_own_endpoint()
+    {
+        string body = null;
+        var handler = new RecordingHandler(r =>
+        {
+            body = r.Content?.ReadAsStringAsync().Result;
+            return Json(SampleProject);
+        });
+        var sut = CreateSut(handler);
+        var token = TestContext.Current.CancellationToken;
+
+        var created = await sut.CreateProjectAsync(new CreateIssueProjectRequest { Key = "game-a", Name = "Game A" }, token);
+        handler.LastRequest.Method.Should().Be(HttpMethod.Post);
+        handler.LastRequest.RequestUri!.AbsolutePath.Should().Be("/Api/Issue/project");
+        body.Should().Contain("\"key\":\"game-a\"");
+        created.Name.Should().Be("Game A");
+        created.IssueCount.Should().Be(3);
+
+        await sut.UpdateProjectAsync("game-a", new UpdateIssueProjectRequest { Name = "Game Alpha" }, token);
+        handler.LastRequest.Method.Should().Be(HttpMethod.Put);
+        handler.LastRequest.RequestUri!.AbsolutePath.Should().Be("/Api/Issue/project/game-a");
+        body.Should().Contain("\"name\":\"Game Alpha\"");
+
+        await sut.DeleteProjectAsync("game-a", token);
+        handler.LastRequest.Method.Should().Be(HttpMethod.Delete);
+        handler.LastRequest.RequestUri!.AbsolutePath.Should().Be("/Api/Issue/project/game-a");
+    }
+
+    [Fact]
+    public async Task The_projects_are_listed()
+    {
+        var handler = new RecordingHandler(_ => Json($"[{SampleProject}]"));
+        var sut = CreateSut(handler);
+
+        var projects = await sut.GetProjectsAsync(TestContext.Current.CancellationToken);
+
+        handler.LastRequest.Method.Should().Be(HttpMethod.Get);
+        handler.LastRequest.RequestUri!.AbsolutePath.Should().Be("/Api/Issue/project");
+        projects.Should().ContainSingle().Which.Key.Should().Be("game-a");
+    }
+
+    [Fact]
+    public async Task An_issue_from_a_server_without_projects_reads_as_an_empty_project()
+    {
+        var sut = CreateSut(new RecordingHandler(_ => Json(SampleIssue)));
+
+        (await sut.GetAsync(1, TestContext.Current.CancellationToken)).Project.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task The_project_travels_both_ways()
+    {
+        string body = null;
+        var handler = new RecordingHandler(r =>
+        {
+            body = r.Content!.ReadAsStringAsync().Result;
+            return Json(SampleIssue.Replace("\"content\":\"\"", "\"content\":\"\",\"project\":\"game-a\""));
+        });
+        var sut = CreateSut(handler);
+
+        var created = await sut.CreateAsync(new CreateIssueRequest { Title = "t", Project = "game-a" }, TestContext.Current.CancellationToken);
+        body.Should().Contain("\"project\":\"game-a\"");
+        created.Project.Should().Be("game-a");
+
+        await sut.UpdateAsync(1, new UpdateIssueRequest { Title = "t", Project = "game-b" }, TestContext.Current.CancellationToken);
+        body.Should().Contain("\"project\":\"game-b\"");
+    }
+
+    [Fact]
     public async Task A_failure_throws_and_carries_the_status_code()
     {
         var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.Forbidden)
@@ -239,6 +354,8 @@ public class IssueServiceTests
          "assignedUserKey":"","effort":null,"importance":null,"links":[],
          "createdUtc":"2026-09-03T00:00:00Z","updatedUtc":"2026-09-03T00:00:00Z"}
         """;
+
+    private const string SampleProject = "{\"key\":\"game-a\",\"name\":\"Game A\",\"order\":1,\"isDefault\":false,\"issueCount\":3}";
 
     private static HttpResponseMessage Json(string json) => new(HttpStatusCode.OK)
     {

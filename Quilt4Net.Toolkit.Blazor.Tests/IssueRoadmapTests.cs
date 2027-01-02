@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Quilt4Net.Toolkit.Blazor.Features.Issue;
 using Quilt4Net.Toolkit.Features.Issue;
 using Quilt4Net.Toolkit.Framework;
+using Radzen.Blazor;
 using Xunit;
 
 namespace Quilt4Net.Toolkit.Blazor.Tests;
@@ -53,6 +54,60 @@ public class IssueRoadmapTests : BunitContext
         Shown(IssueReadiness.Ready).Should().BeEquivalentTo([2, 5], "4 is finished, and a finished blocker holds nothing up");
         Shown(IssueReadiness.Blocked, IssueReadiness.Waiting).Should().BeEquivalentTo([1, 3]);
         Shown().Should().BeEquivalentTo([1, 2, 3, 4, 5]);
+    }
+
+    [Fact]
+    public void Without_a_project_the_connections_own_map_is_drawn()
+    {
+        _issueService.Roadmap = Roadmap(Route("shared", now: [Item(1)]));
+
+        var cut = Render<IssueRoadmap>();
+
+        cut.Markup.Should().Contain("shared");
+    }
+
+    [Fact]
+    public void A_project_draws_its_own_map_and_changing_it_reads_the_other()
+    {
+        _issueService.ProjectRoadmaps["game-a"] = Task.FromResult(Roadmap(Route("lane-of-a", now: [Item(1)])));
+        _issueService.ProjectRoadmaps["game-b"] = Task.FromResult(Roadmap(Route("lane-of-b", now: [Item(2)])));
+
+        var cut = Render<IssueRoadmap>(p => p.Add(x => x.Project, "game-a"));
+        cut.Markup.Should().Contain("lane-of-a").And.NotContain("lane-of-b");
+
+        cut.Render(p => p.Add(x => x.Project, "game-b"));
+        cut.Markup.Should().Contain("lane-of-b").And.NotContain("lane-of-a");
+    }
+
+    [Fact]
+    public async Task A_route_picked_in_one_project_does_not_empty_the_next()
+    {
+        _issueService.ProjectRoadmaps["game-a"] = Task.FromResult(Roadmap(Route("lane-of-a", now: [Item(1)]), Route("other-of-a", now: [Item(3)])));
+        _issueService.ProjectRoadmaps["game-b"] = Task.FromResult(Roadmap(Route("lane-of-b", now: [Item(2)]), Route("other-of-b", now: [Item(4)])));
+        var cut = Render<IssueRoadmap>(p => p.Add(x => x.Project, "game-a"));
+        var routes = cut.FindComponents<RadzenSelectBar<IEnumerable<string>>>().First();
+        await cut.InvokeAsync(() => routes.Instance.ValueChanged.InvokeAsync(["lane-of-a"]));
+
+        cut.Render(p => p.Add(x => x.Project, "game-b"));
+
+        cut.FindComponents<RadzenSelectBar<IEnumerable<string>>>().First().Instance.Value.Should().BeEquivalentTo(Array.Empty<string>());
+        cut.FindAll("text").Select(x => x.TextContent).Should().Contain("issue 2").And.Contain("issue 4");
+    }
+
+    [Fact]
+    public async Task A_slow_answer_for_the_previous_project_does_not_replace_the_current_one()
+    {
+        var slow = new TaskCompletionSource<RoadmapResponse>();
+        _issueService.ProjectRoadmaps["game-a"] = Task.FromResult(Roadmap(Route("lane-of-a", now: [Item(1)])));
+        _issueService.ProjectRoadmaps["game-b"] = slow.Task;
+        _issueService.ProjectRoadmaps["game-c"] = Task.FromResult(Roadmap(Route("lane-of-c", now: [Item(3)])));
+        var cut = Render<IssueRoadmap>(p => p.Add(x => x.Project, "game-a"));
+
+        cut.Render(p => p.Add(x => x.Project, "game-b"));
+        cut.Render(p => p.Add(x => x.Project, "game-c"));
+        await cut.InvokeAsync(() => slow.SetResult(Roadmap(Route("lane-of-b", now: [Item(2)]))));
+
+        cut.Markup.Should().Contain("lane-of-c").And.NotContain("lane-of-b");
     }
 
     [Fact]
@@ -1203,6 +1258,11 @@ public class IssueRoadmapTests : BunitContext
 
         public Task<RoadmapResponse> GetRoadmapAsync(CancellationToken cancellationToken = default) =>
             Failure != null ? throw Failure : Task.FromResult(Roadmap);
+
+        public Dictionary<string, Task<RoadmapResponse>> ProjectRoadmaps { get; } = new();
+
+        public Task<RoadmapResponse> GetRoadmapForProjectAsync(string project, CancellationToken cancellationToken = default) =>
+            ProjectRoadmaps[project];
 
         public Task<IssueResponse[]> GetAsync(CancellationToken cancellationToken = default) => Task.FromResult(Array.Empty<IssueResponse>());
         public Task<IssueResponse> GetAsync(int number, CancellationToken cancellationToken = default) => Task.FromResult<IssueResponse>(null);
