@@ -684,8 +684,8 @@ the cache with a **single bulk call per language**, so the first render serves w
   language pays a per-key fan-out.
 - **Reload Content** (in `LanguageSelector` and `ContentAdmin`, admin) clears the cache and then
   **re-warms** the same set — a true hot-load, not just a flush.
-- Best-effort: against a server without the bulk endpoint, or on any failure, it falls back to lazy
-  per-key fetching.
+- Best-effort: against a server without the bulk endpoint it falls back to lazy per-key fetching. After
+  any other failure the texts already loaded are kept, and the bulk call is retried when content is read.
 
 ```csharp
 builder.AddQuilt4NetBlazorContent(o =>

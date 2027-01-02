@@ -360,6 +360,12 @@ to be read together:
   one shed call into hundreds — the exact burst the server shed it to avoid — so a `429` carrying a
   short `Retry-After` (up to 30 s) is waited out and retried once. A longer one is left to the next
   periodic re-warm rather than parked on a background task.
+- **A failed warm-up keeps the texts it has.** When the bulk call times out or fails, the texts already
+  loaded are served as they are, past their lifetime, and are not read key by key. Reading content
+  retries the bulk call in the background, one call at a time, waiting `FailureCacheDuration` and then
+  twice as long after each failure up to `MaxFailureCacheDuration`. If it still fails after 15 minutes,
+  expired keys are read one by one again, in case only the bulk endpoint is out of order. This needs
+  `StaleWhileRevalidate`; without it each read asks the server, and the held text is used when that fails.
 - **`CacheDuration` sets how often the re-warm runs at all.** The re-warm fires at
   `WarmUpRefreshFraction` of the lifetime the **server** reports, so asking for a longer one retunes it
   automatically: 24 hours at the default 0.8 is one bulk call per language every 19.2 hours instead of
