@@ -63,6 +63,9 @@ public static class IssueRegistration
                     client.DefaultRequestHeaders.Remove(Quilt4NetClient.HeaderName);
                     client.DefaultRequestHeaders.Add(Quilt4NetClient.HeaderName, Quilt4NetClient.Value);
                 }
+
+                client.DefaultRequestHeaders.Remove(IssueService.ProjectHeaderName);
+                if (!string.IsNullOrWhiteSpace(o.Project)) client.DefaultRequestHeaders.Add(IssueService.ProjectHeaderName, o.Project);
             })
             .AddQuilt4NetCorrelationId();
 

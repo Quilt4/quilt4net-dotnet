@@ -23,6 +23,13 @@ public record CreateIssueRequest
     /// </summary>
     public string Route { get; init; }
 
+    /// <summary>
+    /// Key of the project to create the issue in. Optional: when omitted it is the connection's project
+    /// (<see cref="IssueOptions.Project"/>), or else the team's default project. A key the team does not
+    /// have is rejected.
+    /// </summary>
+    public string Project { get; init; }
+
     /// <summary>Order-axis band. Defaults to <see cref="RoadmapBand.Later"/>.</summary>
     public RoadmapBand Band { get; init; } = RoadmapBand.Later;
 

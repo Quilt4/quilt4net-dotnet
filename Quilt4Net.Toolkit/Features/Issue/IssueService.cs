@@ -10,7 +10,11 @@ internal class IssueService : IIssueService
 {
     public const string HttpClientName = "Quilt4Net.Issue";
 
+    /// <summary>Names the project a whole connection works in. An explicit project argument wins over it.</summary>
+    internal const string ProjectHeaderName = "X-Quilt4Net-Project";
+
     private const string Root = "Api/Issue";
+    private const string ProjectRoot = Root + "/project";
 
     /// <summary>
     /// Enums travel as names, not numbers, for the same reason they are stored as names: an ordinal
@@ -32,11 +36,17 @@ internal class IssueService : IIssueService
     public async Task<IssueResponse[]> GetAsync(CancellationToken cancellationToken = default)
         => await SendAsync<IssueResponse[]>(HttpMethod.Get, Root, null, cancellationToken);
 
+    public async Task<IssueResponse[]> GetForProjectAsync(string project, CancellationToken cancellationToken = default)
+        => await SendAsync<IssueResponse[]>(HttpMethod.Get, $"{Root}{ProjectQuery(project)}", null, cancellationToken);
+
     public async Task<IssueResponse> GetAsync(int number, CancellationToken cancellationToken = default)
         => await SendAsync<IssueResponse>(HttpMethod.Get, $"{Root}/{number}", null, cancellationToken, allowNotFound: true);
 
     public async Task<RoadmapResponse> GetRoadmapAsync(CancellationToken cancellationToken = default)
         => await SendAsync<RoadmapResponse>(HttpMethod.Get, $"{Root}/roadmap", null, cancellationToken);
+
+    public async Task<RoadmapResponse> GetRoadmapForProjectAsync(string project, CancellationToken cancellationToken = default)
+        => await SendAsync<RoadmapResponse>(HttpMethod.Get, $"{Root}/roadmap{ProjectQuery(project)}", null, cancellationToken);
 
     public async Task<IssueWorkflowResponse> GetWorkflowAsync(CancellationToken cancellationToken = default)
         => await SendAsync<IssueWorkflowResponse>(HttpMethod.Get, $"{Root}/workflow", null, cancellationToken);
@@ -67,6 +77,30 @@ internal class IssueService : IIssueService
 
     public async Task<IssueWorkflowResponse> SetWorkflowAsync(SetIssueWorkflowRequest request, CancellationToken cancellationToken = default)
         => await SendAsync<IssueWorkflowResponse>(HttpMethod.Put, $"{Root}/workflow", request, cancellationToken);
+
+    public async Task<IssueProjectResponse[]> GetProjectsAsync(CancellationToken cancellationToken = default)
+        => await SendAsync<IssueProjectResponse[]>(HttpMethod.Get, ProjectRoot, null, cancellationToken);
+
+    public async Task<IssueProjectResponse> CreateProjectAsync(CreateIssueProjectRequest request, CancellationToken cancellationToken = default)
+        => await SendAsync<IssueProjectResponse>(HttpMethod.Post, ProjectRoot, request, cancellationToken);
+
+    public async Task<IssueProjectResponse> UpdateProjectAsync(string key, UpdateIssueProjectRequest request, CancellationToken cancellationToken = default)
+        => await SendAsync<IssueProjectResponse>(HttpMethod.Put, ProjectUrl(key), request, cancellationToken);
+
+    public async Task DeleteProjectAsync(string key, CancellationToken cancellationToken = default)
+        => await SendAsync<object>(HttpMethod.Delete, ProjectUrl(key), null, cancellationToken, expectContent: false);
+
+    private static string ProjectQuery(string project)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(project);
+        return $"?project={Uri.EscapeDataString(project)}";
+    }
+
+    private static string ProjectUrl(string key)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        return $"{ProjectRoot}/{Uri.EscapeDataString(key)}";
+    }
 
     private async Task<T> SendAsync<T>(HttpMethod method, string url, object body, CancellationToken cancellationToken, bool allowNotFound = false, bool expectContent = true)
     {

@@ -33,6 +33,12 @@ public record IssueResponse
     /// </summary>
     public required string Route { get; init; }
 
+    /// <summary>
+    /// Key of the project the issue belongs to, or empty from a server that predates projects.
+    /// </summary>
+    /// <remarks>Not <c>required</c>, for the reason given on <see cref="References"/>.</remarks>
+    public string Project { get; init; } = string.Empty;
+
     /// <summary>Where the issue sits on the roadmap's order axis.</summary>
     public required RoadmapBand Band { get; init; }
 

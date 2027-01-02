@@ -924,6 +924,27 @@ public class MyAgent(IIssueService issues)
 }
 ```
 
+### Projects
+
+A team's issues can be split into **projects**: separate, named sets of issues, such as one per product. Every issue belongs to exactly one. A team starts with one default project holding everything, and needs no more than that.
+
+```csharp
+await issues.CreateProjectAsync(new CreateIssueProjectRequest { Key = "game-a", Name = "Game A" }, ct);
+
+await issues.CreateAsync(new CreateIssueRequest { Title = "Score resets on pause", Project = "game-a" }, ct);
+
+var gameA = await issues.GetForProjectAsync("game-a", ct);
+var everything = await issues.GetForProjectAsync(IssueProjects.All, ct);
+```
+
+An application that works in one project names it once, in `IssueOptions.Project`. `GetAsync` and `GetRoadmapAsync` then hold only that project, and new issues are created in it; a call that names a project itself wins. With none set they hold every project, and new issues go to the default one.
+
+- **Numbers belong to the team, not the project.** `#12` is one issue whatever project it is in, keeps its number when moved, and is read by number without naming a project. Links may cross projects. Members, keys and the workflow are shared too.
+- **The key is fixed, the name is not.** Issues and configuration refer to the `Key`; rename a project freely with `UpdateProjectAsync`.
+- **Updating without a project leaves the issue where it is**, so a client built before projects existed cannot move one by accident. Name another project in `UpdateIssueRequest.Project` to move it.
+- **Only an empty project can be deleted**, finished issues included, and never the default one.
+- **An older server ignores all of this**: it returns every issue, each with an empty `Project`, and answers the project calls with an error.
+
 ### Content and plan
 
 An issue has two text fields, both markdown:
@@ -940,7 +961,7 @@ await issues.CreateAsync(new CreateIssueRequest
 }, ct);
 ```
 
-`UpdateAsync` replaces every other field, but **not the plan**: a `null` `Plan` leaves the stored plan as it is, and an empty string clears it. The plan arrived after the update contract shipped, so a client built before it cannot send one; replacing would let every such client wipe plans without knowing the field exists.
+`UpdateAsync` replaces every other field except the [project](#projects), but **not the plan**: a `null` `Plan` leaves the stored plan as it is, and an empty string clears it. The plan arrived after the update contract shipped, so a client built before it cannot send one; replacing would let every such client wipe plans without knowing the field exists.
 
 ### Importance and effort
 
@@ -1119,7 +1140,8 @@ positions on the cards are not renumbered, so they can skip.
 | Property | Default | Description |
 |----------|---------|-------------|
 | `Quilt4NetAddress` | `https://quilt4net.com/` | Server base URL. |
-| `ApiKey` | — *(required)* | Team API key. Reading needs `issue:read`; writing needs `issue:write`; replacing the workflow needs `issue:manage`. |
+| `ApiKey` | — *(required)* | Team API key. Reading needs `issue:read`; writing needs `issue:write`; managing the workflow or the projects needs `issue:manage`. |
+| `Project` | — | Key of the project this application works in. Unset means every project, and new issues in the default one. See [Projects](#projects). |
 
 Configuration path: `Quilt4Net:Issue` (or top-level `Quilt4Net:ApiKey` + `Quilt4Net:Quilt4NetAddress` for shared keys).
 
@@ -1129,7 +1151,7 @@ Configuration path: `Quilt4Net:Issue` (or top-level `Quilt4Net:ApiKey` + `Quilt4
 - **A 403 says which of two things it is.** The key lacks a scope, and the message names the scope; or the team has switched the Issues feature off, and the message names the feature. Only the team's owner or an administrator can switch it back on. `IssueRoadmap` shows that message in place of the roadmap.
 - **A 409 means the issue kept changing while it was written**, by other writers at the same moment. Read it again and retry.
 - **A 429 carries the server's `Retry-After`** on `IssueServiceException.RetryAfter`. Honour it; do not retry immediately.
-- **`UpdateAsync` replaces, it does not merge.** Read the issue, change what you mean to change, and send the whole thing back. An omitted optional field is cleared.
+- **`UpdateAsync` replaces, it does not merge.** Read the issue, change what you mean to change, and send the whole thing back. An omitted optional field is cleared, except `Plan` and `Project`, which are left as they are.
 - **Enums travel as names**, not numbers, so inserting a member never re-grades values already in flight.
 
 ### Minting a key

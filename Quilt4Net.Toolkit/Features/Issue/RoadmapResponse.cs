@@ -79,6 +79,11 @@ public record RoadmapItemResponse
     /// <summary>Short one-line summary.</summary>
     public required string Title { get; init; }
 
+    /// <summary>
+    /// Key of the project the issue belongs to, or empty from a server that predates projects.
+    /// </summary>
+    public string Project { get; init; } = string.Empty;
+
     /// <summary>Current workflow state, by its team-defined name.</summary>
     public required string State { get; init; }
 
