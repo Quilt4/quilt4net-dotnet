@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using AwesomeAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Quilt4Net.Toolkit.Features.Content.Pages;
@@ -83,6 +84,25 @@ public class ContentPageReaderTests
         (await Reader((_, _) => Answer(HttpStatusCode.OK, "{}")).ReadBySlugAsync(" ", Guid.Empty)).Status.Should().Be(ContentPageStatus.NotFound);
     }
 
+    [Theory]
+    [InlineData("error")]
+    [InlineData("unreachable")]
+    [InlineData("slow")]
+    public async Task A_slug_with_line_breaks_cannot_write_a_log_line_of_its_own(string fault)
+    {
+        var logger = new RecordingLogger();
+        var reader = Reader(async (_, token) =>
+        {
+            if (fault == "unreachable") throw new HttpRequestException("No such host.");
+            if (fault == "slow") await Task.Delay(Timeout.Infinite, token);
+            return await Answer(HttpStatusCode.InternalServerError, "");
+        }, timeout: TimeSpan.FromMilliseconds(fault == "slow" ? 20 : 5000), logger: logger);
+
+        await reader.ReadBySlugAsync("manual\r\nfaked entry", Guid.Empty);
+
+        logger.Messages.Should().ContainSingle().Which.Should().Contain("manualfaked entry").And.NotContainAny("\r", "\n");
+    }
+
     [Fact]
     public async Task A_reader_that_only_knows_the_old_method_answers_both()
     {
@@ -92,10 +112,10 @@ public class ContentPageReaderTests
         (await reader.ReadBySlugAsync("other", Guid.Empty)).Status.Should().Be(ContentPageStatus.NotFound);
     }
 
-    private static IContentPageReader Reader(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send, string apiKey = "key", TimeSpan? timeout = null)
+    private static IContentPageReader Reader(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send, string apiKey = "key", TimeSpan? timeout = null, ILogger<RemoteContentPageReader> logger = null)
     {
         var options = new ContentOptions { ApiKey = apiKey, Application = "app", HttpTimeout = timeout ?? TimeSpan.FromSeconds(5) };
-        return new RemoteContentPageReader(new EnvironmentName { Name = "Test" }, Options.Create(options), new Factory(send), NullLogger<RemoteContentPageReader>.Instance);
+        return new RemoteContentPageReader(new EnvironmentName { Name = "Test" }, Options.Create(options), new Factory(send), logger ?? NullLogger<RemoteContentPageReader>.Instance);
     }
 
     private static Task<HttpResponseMessage> Answer(HttpStatusCode status, string body)
@@ -109,6 +129,14 @@ public class ContentPageReaderTests
     private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => send(request, cancellationToken);
+    }
+
+    private sealed class RecordingLogger : ILogger<RemoteContentPageReader>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable BeginScope<TState>(TState state) => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception exception, Func<TState, Exception, string> formatter) => Messages.Add(formatter(state, exception));
     }
 
     private sealed class OldReader : IContentPageReader

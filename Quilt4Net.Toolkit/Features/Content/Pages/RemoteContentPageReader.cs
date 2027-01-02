@@ -47,6 +47,8 @@ internal sealed class RemoteContentPageReader : IContentPageReader
             return _unavailable;
         }
 
+        // The slug comes from the address of the page. Without line breaks it cannot fake a log entry.
+        var loggedSlug = slug.Replace("\r", string.Empty).Replace("\n", string.Empty);
         var effectiveApplication = application ?? _contentOptions.Application ?? Assembly.GetEntryAssembly()?.GetName()?.Name;
 
         try
@@ -62,7 +64,7 @@ internal sealed class RemoteContentPageReader : IContentPageReader
             if (!response.IsSuccessStatusCode)
             {
                 _logger.LogError("Failed to fetch content page '{Slug}'. Response was {StatusCode} {ReasonPhrase}.",
-                    slug, response.StatusCode, response.ReasonPhrase);
+                    loggedSlug, response.StatusCode, response.ReasonPhrase);
                 return _unavailable;
             }
 
@@ -72,12 +74,12 @@ internal sealed class RemoteContentPageReader : IContentPageReader
         catch (OperationCanceledException)
         {
             _logger.LogWarning("HTTP request timed out fetching content page '{Slug}' after {Timeout}ms.",
-                slug, _contentOptions.HttpTimeout.TotalMilliseconds);
+                loggedSlug, _contentOptions.HttpTimeout.TotalMilliseconds);
             return _unavailable;
         }
         catch (Exception e)
         {
-            _logger.LogError(e, "{Message} No content page for slug '{Slug}'.", e.Message, slug);
+            _logger.LogError(e, "{Message} No content page for slug '{Slug}'.", e.Message, loggedSlug);
             return _unavailable;
         }
     }
