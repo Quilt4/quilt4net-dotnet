@@ -14,6 +14,9 @@ namespace Quilt4Net.Toolkit.Features.Content.Pages;
 /// </summary>
 internal sealed class RemoteContentPageReader : IContentPageReader
 {
+    private static readonly ContentPageResult _notFound = new() { Status = ContentPageStatus.NotFound };
+    private static readonly ContentPageResult _unavailable = new() { Status = ContentPageStatus.Unavailable };
+
     private readonly Features.FeatureToggle.EnvironmentName _environmentName;
     private readonly ContentOptions _contentOptions;
     private readonly IHttpClientFactory _httpClientFactory;
@@ -32,15 +35,20 @@ internal sealed class RemoteContentPageReader : IContentPageReader
     }
 
     public async Task<ContentPageDto> GetBySlugAsync(string slug, Guid languageKey, string application = null)
+        => (await ReadBySlugAsync(slug, languageKey, application)).Page;
+
+    public async Task<ContentPageResult> ReadBySlugAsync(string slug, Guid languageKey, string application = null)
     {
-        if (string.IsNullOrWhiteSpace(slug)) return null;
+        if (string.IsNullOrWhiteSpace(slug)) return _notFound;
         if (string.IsNullOrEmpty(_contentOptions.ApiKey))
         {
             // Same posture as RemoteContentCallService: no key => no remote calls; caller renders
-            // an empty / not-found state without a network round-trip.
-            return null;
+            // its fallback without a network round-trip.
+            return _unavailable;
         }
 
+        // The slug comes from the address of the page. Without line breaks it cannot fake a log entry.
+        var loggedSlug = slug.Replace("\r", string.Empty).Replace("\n", string.Empty);
         var effectiveApplication = application ?? _contentOptions.Application ?? Assembly.GetEntryAssembly()?.GetName()?.Name;
 
         try
@@ -51,27 +59,28 @@ internal sealed class RemoteContentPageReader : IContentPageReader
             var query = $"slug={WebUtility.UrlEncode(slug)}&env={WebUtility.UrlEncode(_environmentName?.Name ?? "")}&languageKey={languageKey}&application={WebUtility.UrlEncode(effectiveApplication ?? "")}";
             var response = await client.GetAsync($"Api/ContentPage?{query}", cts.Token);
 
-            if (response.StatusCode == HttpStatusCode.NotFound) return null;
+            if (response.StatusCode == HttpStatusCode.NotFound) return _notFound;
 
             if (!response.IsSuccessStatusCode)
             {
                 _logger.LogError("Failed to fetch content page '{Slug}'. Response was {StatusCode} {ReasonPhrase}.",
-                    slug, response.StatusCode, response.ReasonPhrase);
-                return null;
+                    loggedSlug, response.StatusCode, response.ReasonPhrase);
+                return _unavailable;
             }
 
-            return await response.Content.ReadFromJsonAsync<ContentPageDto>(cancellationToken: cts.Token);
+            var page = await response.Content.ReadFromJsonAsync<ContentPageDto>(cancellationToken: cts.Token);
+            return page == null ? _unavailable : new ContentPageResult { Page = page, Status = ContentPageStatus.Found };
         }
         catch (OperationCanceledException)
         {
             _logger.LogWarning("HTTP request timed out fetching content page '{Slug}' after {Timeout}ms.",
-                slug, _contentOptions.HttpTimeout.TotalMilliseconds);
-            return null;
+                loggedSlug, _contentOptions.HttpTimeout.TotalMilliseconds);
+            return _unavailable;
         }
         catch (Exception e)
         {
-            _logger.LogError(e, "{Message} Falling back to null for slug '{Slug}'.", e.Message, slug);
-            return null;
+            _logger.LogError(e, "{Message} No content page for slug '{Slug}'.", e.Message, loggedSlug);
+            return _unavailable;
         }
     }
 

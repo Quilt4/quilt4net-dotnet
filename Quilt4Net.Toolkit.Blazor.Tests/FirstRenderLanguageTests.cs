@@ -51,7 +51,7 @@ public class FirstRenderLanguageTests : BunitContext
                 new ContentResult { Value = Text(language), Success = true, Source = ContentSource.Server, Stale = false });
         Services.AddSingleton(content.Object);
 
-        var pages = new Mock<IContentPageReader>();
+        var pages = new Mock<IContentPageReader> { CallBase = true };
         pages.Setup(x => x.GetTreeAsync(It.IsAny<Guid>(), It.IsAny<string>()))
             .ReturnsAsync((Guid language, string _) => [new ContentMenuItemDto { Id = "1", Slug = "p", Title = Text(language), ShowInMenu = true }]);
         pages.Setup(x => x.GetBySlugAsync("p", It.IsAny<Guid>(), It.IsAny<string>()))

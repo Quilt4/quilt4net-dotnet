@@ -1,6 +1,7 @@
 @using Quilt4Net.Toolkit.Features.Content
 @using Quilt4Net.Toolkit.Features.Content.Pages
 @using Radzen.Blazor
+@implements IDisposable
 @inject IContentPageReader ContentPageReader
 @inject ILanguageStateService LanguageStateService
 @inject IPageBreadcrumbAdapter BreadcrumbAdapter
@@ -9,10 +10,14 @@
 {
     <RadzenProgressBarCircular Mode="ProgressBarMode.Indeterminate" ShowValue="false" />
 }
+else if (_page == null && ChildContent != null)
+{
+    @ChildContent
+}
 else if (_page == null)
 {
     <RadzenAlert AlertStyle="AlertStyle.Info" Variant="Variant.Flat" Shade="Shade.Light" AllowClose="false">
-        @NotFoundMessage
+        @(_status == ContentPageStatus.Unavailable ? UnavailableMessage : NotFoundMessage)
     </RadzenAlert>
 }
 else
@@ -30,6 +35,9 @@ else
 
 @code {
     private ContentPageDto _page;
+    private ContentPageStatus _status;
+    private string _slugRead;
+    private int _reads;
     private bool _loading = true;
 
     /// <summary>Slug to render. Setting it (or the language changing) re-fetches.</summary>
@@ -46,6 +54,20 @@ else
     /// known consumer route so the message can read naturally.</summary>
     [Parameter]
     public string NotFoundMessage { get; set; } = "Page not found.";
+
+    /// <summary>Shown in place of the message when the page cannot be shown, whatever the reason. Use it for a
+    /// text that is shipped with the application, so that the page is degraded and not absent.</summary>
+    [Parameter]
+    public RenderFragment ChildContent { get; set; }
+
+    /// <summary>Shown when the page could not be fetched, so nobody knows whether it exists. Not used when there
+    /// is a <see cref="ChildContent"/>.</summary>
+    [Parameter]
+    public string UnavailableMessage { get; set; } = "The page could not be loaded. Try again later.";
+
+    /// <summary>Raised after each read with how it went, for a host that logs it or shows something of its own.</summary>
+    [Parameter]
+    public EventCallback<ContentPageStatus> StatusChanged { get; set; }
 
     /// <summary>Application override forwarded to the reader. Most consumers leave this null.</summary>
     [Parameter]
@@ -73,9 +95,9 @@ else
     /// "/about" content because <see cref="OnInitializedAsync"/> only fires once per component.</summary>
     protected override async Task OnParametersSetAsync()
     {
-        // OnInit triggers a load too, so guard against double-fetching by only re-loading when the
-        // slug or language actually changed AFTER the first init.
-        if (_page != null && !string.Equals(_page.Slug, Slug, StringComparison.OrdinalIgnoreCase))
+        // The first read is made by OnInitializedAsync. What was read is compared, not what was found, so that
+        // a page that could not be shown does not stop the next one.
+        if (_reading && !string.Equals(_slugRead, Slug, StringComparison.OrdinalIgnoreCase))
         {
             await LoadAsync();
         }
@@ -87,15 +109,24 @@ else
 
     private async Task LoadAsync()
     {
+        var read = ++_reads;
+        _slugRead = Slug;
         _loading = true;
         StateHasChanged();
 
         var languageKey = LanguageStateService.Selected?.Key ?? Guid.Empty;
-        _page = await ContentPageReader.GetBySlugAsync(Slug, languageKey, Application);
+        var result = await ContentPageReader.ReadBySlugAsync(Slug, languageKey, Application);
+
+        // A later read has been started, or the component is gone. The answers can arrive in any order.
+        if (read != _reads) return;
+
+        _page = result.Page;
+        _status = result.Status;
         _loading = false;
 
         if (_page != null) PushBreadcrumbs();
         StateHasChanged();
+        await StatusChanged.InvokeAsync(_status);
     }
 
     private void PushBreadcrumbs()
@@ -114,6 +145,7 @@ else
 
     public void Dispose()
     {
+        _reads++;
         LanguageStateService.LanguageChangedEvent -= OnLanguageChanged;
     }
 }

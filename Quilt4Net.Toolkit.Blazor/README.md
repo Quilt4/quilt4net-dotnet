@@ -447,8 +447,8 @@ Add a catch-all route in your consumer app:
 `<ContentPageView>` fetches the page via `IContentPageReader`, renders title + sections, and
 pushes the ancestor chain into Tharga.Blazor's `BreadCrumbService` (when registered — silent
 no-op otherwise). Section layouts (`OneColumn` / `TwoColumn` / `Hero`) ship with inline-style
-fallbacks so it renders sensibly with no stylesheet. Page not found at any stage in the fallback
-chain renders a `RadzenAlert` instead of throwing. Element types unknown to the toolkit fall
+fallbacks so it renders sensibly with no stylesheet. A page that does not exist or cannot be
+fetched renders a `RadzenAlert` instead of throwing, or your own fallback (below). Element types unknown to the toolkit fall
 back to a `<MissingElementPlaceholder>` so a down-version client doesn't blank the page.
 
 Parameters:
@@ -457,8 +457,28 @@ Parameters:
 |-----------|-------------|
 | `Slug` | Slug to render (required). |
 | `SlugRoutePrefix` | Path-prefix breadcrumb links use, e.g. `/pages/`. Default `/`. |
+| `ChildContent` | Shown instead of the messages below when the page cannot be shown, whatever the reason. |
 | `NotFoundMessage` | Text shown when no page exists. Default `"Page not found."`. |
+| `UnavailableMessage` | Text shown when the page could not be fetched. Default `"The page could not be loaded. Try again later."`. |
+| `StatusChanged` | Raised after each read with a `ContentPageStatus`: `Found`, `NotFound` or `Unavailable`. |
 | `Application` | Application override forwarded to the reader. Most consumers leave null. |
+
+Put a text that is shipped with the application inside the component, and a manual is still a manual
+when Quilt4Net cannot be reached:
+
+```razor
+<ContentPageView Slug="manual" StatusChanged="@(status => _status = status)">
+    <h1>Manual</h1>
+    <p>The short version, as shipped with this release.</p>
+</ContentPageView>
+
+@code {
+    private ContentPageStatus _status;
+}
+```
+
+`NotFound` means that the server has no such page. `Unavailable` means that nobody knows: the server
+could not be reached, was too slow or answered with an error, or no api key is configured.
 
 ### Menu
 
@@ -519,7 +539,8 @@ var menuItems = await PageReader.GetTreeAsync(languageKey);
 ```
 
 The default-language sentinel is `Guid.Empty`. The reader returns `null` for a missing page and
-an empty list for an empty/unreachable tree — neither throws.
+an empty list for an empty/unreachable tree — neither throws. `ReadBySlugAsync` also says whether a
+missing page does not exist or could not be fetched.
 
 ## Content from code
 
