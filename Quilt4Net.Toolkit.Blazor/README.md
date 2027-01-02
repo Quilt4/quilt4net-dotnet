@@ -117,6 +117,9 @@ Renders HTML content. The default value is provided as child content.
 | `Key` | Content key. |
 | `ChildContent` | Default HTML content used when no content exists. |
 
+A key the server has no text for is registered with the child content. That never replaces a text the
+server holds, and it needs no more than `content:read`, as for the other components.
+
 #### Quilt4Span
 
 Renders plain text in a `<span>` tag.
@@ -684,8 +687,8 @@ the cache with a **single bulk call per language**, so the first render serves w
   language pays a per-key fan-out.
 - **Reload Content** (in `LanguageSelector` and `ContentAdmin`, admin) clears the cache and then
   **re-warms** the same set — a true hot-load, not just a flush.
-- Best-effort: against a server without the bulk endpoint, or on any failure, it falls back to lazy
-  per-key fetching.
+- Best-effort: against a server without the bulk endpoint it falls back to lazy per-key fetching. After
+  any other failure the texts already loaded are kept, and the bulk call is retried when content is read.
 
 ```csharp
 builder.AddQuilt4NetBlazorContent(o =>
